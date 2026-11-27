@@ -219,6 +219,92 @@ Reading: PubChem is a reasonable source for cations, but this extraction of it
 is about half protonated drug-like molecules and misses borates and long
 chains. For anions it is a poor fit.
 
+### Measured: what our own extraction of PubChem would give
+
+From `investigate/pubchem_extract.py`, run 2026-11-27 on all 125,060,781
+PubChem compounds (`CID-SMILES.gz`, 1.5 GB; the scan takes about 3 minutes).
+No filter on element or size.
+
+| | ILGen pool | Our own extraction |
+|---|---|---|
+| +1 cations | 834,945 | 1,431,082 |
+| …with carbon and a permanent charge | 418,512 | 921,391 |
+| …over 17 rotatable bonds | 0 | 190,658 |
+| −1 anions | 364,311 | 537,733 (381,419 as their own compound) |
+| …borates | 0 | 22,862 |
+| Real IL cations found exactly (of 2,930) | 8.2% | 61.9% |
+| Real IL anions found exactly (of 436) | 9.9% | 88.8% |
+| Salts kept as cation–anion pairs | none | 374,986 with a carbon-containing cation |
+
+Salts as pairs (compounds that are exactly one +1 ion and one −1 ion):
+
+- 246,572 distinct pairs have a cation with a permanent charge: 176,024
+  cations and 7,622 anions. These are registered compounds, so the cations
+  are ones somebody has made or offered for sale, though PubChem does not
+  guarantee that.
+- 58% of them are chlorides, bromides or iodides, the usual starting salts
+  from which ILs are made by swapping the anion. Next come BF₄⁻ (9,021),
+  perchlorate, triflate, trifluoroacetate, tosylate, PF₆⁻ and NTf₂⁻ (2,355).
+- 2,176 of the 6,851 real ILs (31.8%) are in PubChem as a salt.
+- 211,327 pairs combine a permanent cation with an anion already used in real
+  ILs. In 201,570 of them the cation is not among the real IL cations
+  (166,005 distinct cations).
+- Being a salt in PubChem says nothing about melting point. Most halide salts
+  are solids.
+
+Reading: our own extraction roughly doubles the permanent-charge cations,
+brings back borates and long chains, and adds about 250k real pairs, which
+the ion pool cannot give.
+
+## What "IL-like" means, and how far it can be trusted
+
+An ionic liquid is defined by behaviour: a salt that melts below 100 °C.
+"IL-like" in these notes means resemblance: an ion whose structure is similar
+to the ions of known ILs. The second is only a stand-in for the first.
+
+From `investigate/il_likeness_vs_melting.py`: 5,366 organic 1:1 salts with a
+measured melting point (the two ILGen melting-point files), 41% of them
+liquid below 100 °C.
+
+| Cation | Salts | Melt below 100 °C |
+|---|---|---|
+| Is a known IL cation | 3,389 | 57% |
+| New; nearest known IL cation at 0.7 or more | 66 | 58% |
+| New; nearest at 0.5–0.7 | 237 | 27% |
+| New; nearest at 0.3–0.5 | 749 | 13% |
+| New; nearest below 0.3 | 925 | 8% |
+
+| Kind of ion | Melt below 100 °C |
+|---|---|
+| Anion: sulfonyl imide (NTf₂⁻ type) | 86% |
+| Anion: borate | 48% |
+| Anion: halide | 31% |
+| Anion: carboxylate | 27% |
+| Anion: phenolate, alkoxide or enolate | 10% |
+| Cation: phosphonium | 62% |
+| Cation: quaternary ammonium | 54% |
+| Cation: aromatic N⁺ | 50% |
+| Cation: protonated | 24% |
+
+- Resemblance raises the odds a lot (8% to 58%) but guarantees nothing: 43%
+  of salts with a known IL cation are not liquid, and of the 2,206 "real ILs"
+  with a measured melting point only 60% melt below 100 °C (22% below 25 °C).
+- Liquids exist far from known IL chemistry: 172 measured liquids have a
+  cation with no known IL cation at 0.5 or above.
+- The kind of anion matters at least as much as resemblance.
+- Caveat: these are the salts somebody chose to measure. Outside the IL
+  literature that is mostly pharmaceutical salts, studied because they are
+  solids, so the low shares for unfamiliar cations overstate the risk.
+
+Straying from IL-like chemistry and still getting a liquid is the most
+valuable outcome, since near-analogues of known ILs can be listed without a
+generative model. The costs are lower odds, a melting-point predictor that is
+least reliable exactly there, and harder synthesis. The physical causes of a
+low melting point (large ions, spread-out charge, awkward shape, flexible
+chains) do not depend on resemblance, and they can be computed from 3D
+structures. That is an argument for 3D: it allows steering by those
+quantities instead of by similarity to known ILs.
+
 ## Open decisions
 
 - 2D (SMILES or graph) or 3D (atoms with coordinates, FlowMol-style). Our

@@ -2,7 +2,8 @@
 
 Plan for generating 3D structures (conformers) of ions and ion pairs, as
 discussed on 2026-11-11. Nothing here has been run yet. xTB is not installed,
-and every time below is an **estimate**, not a measurement.
+and every time below is an **estimate**, not a measurement. The survey of
+existing 3D data near the end was added on 2026-11-27.
 
 ## Why we need this
 
@@ -151,18 +152,37 @@ before generating.
 - **Why that's acceptable:** the output is new ion structures, and 3D
   geometry is a means to that.
 
-## Other possible 3D sources
+## Existing 3D data
 
-Not inspected yet; sizes and contents are from memory.
+Checked 2026-11-27 from the papers and dataset pages, and for PubChem by
+querying it. No dataset has both chemical variety and IL relevance, so the
+structures still have to be computed by us.
 
-- **OMol25** (Meta, 2025): DFT dataset of over 100 M calculations, said to
-  include electrolytes and ionic liquids. Built for energy models, so many
-  structures are off-equilibrium and would need filtering.
-- **Crystal structures of organic salts:** real cation–anion arrangements,
-  with each ion among several counter-ions, which is closer to the liquid than
-  a gas-phase pair. The Cambridge Structural Database is licensed; the
-  Crystallography Open Database is free but smaller.
-- **SPICE:** smaller, said to include ion pairs.
+| Dataset | Contents | Use for us | Limit |
+|---|---|---|---|
+| OMol25 (Meta, 2025) | Over 100 M DFT calculations (ωB97M-V/def2-TZVPD), up to 350 atoms. Its electrolyte part is clusters cut from simulations of bulk electrolytes, ionic liquids among them. CC BY 4.0 | The most accurate data, and the only one showing an ion among its neighbours as in the liquid | Its tables list about 13 IL cations (EMIM, BMIM, pyrrolidinium, piperidinium, choline...) and 28 anions in all. Mostly simulation snapshots, not relaxed shapes |
+| IL ion-pair set (Stavarache et al. 2026, Zenodo 10.5281/zenodo.20539350, CC0) | Over 14,000 geometries: 55 cations × 9 anions, 30 per pair, relaxed with DFT (PBE-D3) | Our planned pair procedure (random placement, relax) already done at DFT level. A test set for our pipeline | Small; cations contain only C, H, N |
+| Cambridge Structural Database | 1.43 M measured crystal structures, 655k organic | Real, measured cation–anion arrangements, including crystallised ILs | Licence needed. A crystal, not a liquid. Number of organic salts not found |
+| Crystallography Open Database | 534k measured crystal structures, free | As above | Smaller. Number of organic salts not found |
+| PubChem3D | Up to 10 force-field conformers per compound | Ready starting shapes: 60% of permanent-charge cations and 65% of carbon-containing anions have one (samples of 400) | None for salts, BF₄⁻, PF₆⁻ or ions with over 15 rotatable bonds. Force field without electrostatics |
+| GEOM-Drugs | 243k molecules, 5.7 M conformers (CREST) | What FlowMol trains on; general geometry | Neutral drug-like molecules |
+| PubChemQC | 86 M DFT geometries | None | Charged molecules were excluded |
+| OMC25 (Meta, 2025) | 27 M molecular crystal structures | None | Single neutral molecules only, no salts |
+
+Two consequences for the plan above:
+
+- **xTB may be the weak link for ion pairs.** The 2026 ion-pair paper found
+  that standard GFN1-xTB overestimates how strongly IL ions bind (error about
+  0.43 eV against DFT) and refitted it. GFN2-xTB was not tested there. With
+  enough compute, a better route is to search shapes with CREST and then
+  relax them with a neural-network potential trained on OMol25 (Meta's UMA
+  models: free, but access must be requested), which aims at DFT accuracy for
+  charged molecules at a fraction of the cost. Not tested by us. The Zenodo
+  set is the way to test it: relax its pairs with each method and compare
+  with the DFT shapes.
+- **Clusters are closer to the liquid than pairs.** OMol25 built its IL data
+  by simulating the bulk liquid and cutting out an ion with its neighbours.
+  With enough compute the same could be done for the real ILs.
 
 ## Status and next steps
 

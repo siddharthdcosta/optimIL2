@@ -203,7 +203,10 @@ def read_mol(smiles: str) -> Chem.Mol | None:
         return None
     for atom in mol.GetAtoms():
         atom.SetIsotope(0)
-    mol = Chem.RemoveHs(mol)  # deuterium atoms are ordinary hydrogens now
+    try:
+        mol = Chem.RemoveHs(mol)  # deuterium atoms are ordinary hydrogens now
+    except Chem.MolSanitizeException:
+        return None  # RemoveHs sanitizes again and can reject a molecule that parsed
     Chem.RemoveStereochemistry(mol)
     return mol
 
