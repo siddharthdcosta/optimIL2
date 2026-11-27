@@ -256,6 +256,56 @@ Reading: our own extraction roughly doubles the permanent-charge cations,
 brings back borates and long chains, and adds about 250k real pairs, which
 the ion pool cannot give.
 
+### Measured: what PubChem records besides the structure
+
+From `investigate/pubchem_properties.py`, run 2026-11-27. "Salts" are the
+247k above: an organic permanent-charge cation with a −1 anion.
+
+| PubChem lists a measured... | Compounds in all of PubChem | Of which such salts |
+|---|---|---|
+| Melting point | 12,040 | 34 (6 below 100 °C) |
+| Physical description | 98,411 | 220 |
+| Density | 5,684 | 26 |
+| Viscosity | 679 | 0 |
+
+PubChem's measured properties come from toxicology and drug databases (HMDB,
+HSDB, CAMEO, DrugBank), so the 34 are surfactants, dyes and drugs. BMIM
+chloride has no melting point there. **PubChem gives no labels:** it cannot
+say which of its salts are ionic liquids.
+
+What it does record, on a random sample of 5,065 of the salts:
+
+| Sign that the salt was made | Share of the sample |
+|---|---|
+| Named in a patent | 53% |
+| Sold by a chemical vendor | 18% |
+| Named in a paper | 14% |
+| None of the three | 23% |
+
+The same sample by how close the cation is to a known IL cation, and by
+anion:
+
+| Cation | Share |
+|---|---|
+| Is a known IL cation | 10% |
+| Nearest known IL cation at 0.7 or more | 4% |
+| Nearest at 0.5–0.7 | 12% |
+| Nearest at 0.3–0.5 | 37% |
+| Nearest below 0.3 | 37% |
+
+Anions: 59% halide, 13% sulfonate or sulfate, 8% borate, 7% carboxylate, 1.3%
+sulfonyl imide (NTf₂⁻ type).
+
+Rough estimate, not a measurement: applying the liquid share measured for
+each similarity group (first table of the next section) to these shares gives
+about 19% of the salts melting below 100 °C, roughly 45,000. Two biases pull
+in opposite directions. The PubChem salts hold far more halides than the
+measured set (59% against 21%), which makes 19% too high. The measured set
+over-represents solids among unfamiliar cations, which makes it too low.
+
+Reading: PubChem is a source of structures, of real pairings, and of evidence
+that a salt was made. Melting points have to come from somewhere else.
+
 ## What "IL-like" means, and how far it can be trusted
 
 An ionic liquid is defined by behaviour: a salt that melts below 100 °C.

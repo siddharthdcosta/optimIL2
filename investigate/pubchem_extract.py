@@ -27,7 +27,6 @@ import json
 import multiprocessing
 import os
 import random
-import re
 import subprocess
 import time
 import urllib.parse
@@ -38,7 +37,7 @@ from rdkit import Chem, RDLogger
 from rdkit.Chem import rdMolDescriptors
 
 from optimil2.data.processing.il_molecules import load_molecules
-from optimil2.data.processing.ions import OTHER, PROTONATED, anion_class, cation_class
+from optimil2.data.processing.ions import OTHER, PROTONATED, anion_class, cation_class, text_charge
 from optimil2.data.processing.molgraph import read_mol
 from optimil2.data.raw.download import download_file
 from optimil2.paths import DATA
@@ -47,21 +46,11 @@ CACHE = DATA / "investigate" / "pubchem_extract"
 URL = "https://ftp.ncbi.nlm.nih.gov/pubchem/Compound/Extras/CID-SMILES.gz"
 PUG = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/property/ConformerCount3D/JSON"
 
-CHARGE = re.compile(rb"([+-])(\d*)\]")
 ILGEN_ELEMENTS = {"C", "N", "O", "S", "P", "F", "Cl", "Br", "I"}  # all the ILGen pool contains
 ILGEN_MAX_HEAVY = 38
 ILGEN_MAX_ROTATABLE = 17
 CHUNK = 5_000
 SAMPLE_3D = 400
-
-
-def net_charge(fragment: bytes) -> int:
-    """Net formal charge of a SMILES fragment, read from its text."""
-    total = 0
-    for sign, digits in CHARGE.findall(fragment):
-        size = int(digits) if digits else 1
-        total += size if sign == b"+" else -size
-    return total
 
 
 # ---------- pass 1: read every compound as text ----------
@@ -83,13 +72,13 @@ def scan(path) -> dict:
         cid, _, smiles = line.rstrip(b"\n").partition(b"\t")
         fragments = smiles.split(b".")
         if len(fragments) == 1:
-            charge = net_charge(smiles)
+            charge = text_charge(smiles)
             if charge in single:
                 single[charge].setdefault(smiles, int(cid))
             elif charge:
                 counts["single species, other net charge"] += 1
             continue
-        charges = [net_charge(fragment) for fragment in fragments]
+        charges = [text_charge(fragment) for fragment in fragments]
         charged = [(f, q) for f, q in zip(fragments, charges) if q]
         if not charged:
             continue

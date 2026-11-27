@@ -8,12 +8,32 @@ Anions are grouped by the charged group: carboxylate, sulfonate, borate...
 
 The classes are for counting and filtering, not chemistry-grade perception:
 an ion with no single clear charged atom is "other".
+
+`text_charge` reads a net charge from the SMILES text alone, for going
+through all of PubChem without parsing every compound.
 """
+
+import re
 
 from rdkit import Chem
 
 PROTONATED = "protonated"
 OTHER = "other"
+
+_CHARGE = re.compile(rb"([+-])(\d*)\]")
+
+
+def text_charge(fragment: bytes) -> int:
+    """Net formal charge of one SMILES fragment, read from its text without RDKit.
+
+    Use it to rule compounds out before parsing them: RDKit can take minutes
+    on a large cage molecule, and most of PubChem is not a salt.
+    """
+    total = 0
+    for sign, digits in _CHARGE.findall(fragment):
+        size = int(digits) if digits else 1
+        total += size if sign == b"+" else -size
+    return total
 
 
 def charged_centres(mol: Chem.Mol, sign: int) -> list[Chem.Atom]:
