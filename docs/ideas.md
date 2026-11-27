@@ -165,6 +165,60 @@ The cheap decider is to compare the IL-like slice against the full pool as
 pretraining data and see which fine-tunes better. That is a measurement, not
 a judgement, and it needs a working model first.
 
+### Measured: what the pool contains
+
+From `investigate/pubchem_ion_pool.py`, run 2026-11-27 on the ±1 pool against
+the ions of the cleaned real ILs (2,930 cations, 436 anions). Similarity is
+Tanimoto on Morgan fingerprints; 0.7 or more counts as a close analogue, 0.4
+as a loose relative. These numbers describe the data only. Whether
+pretraining on it helps still needs a trained model.
+
+Cations (834,945):
+
+| Kind of charge | Share of pool | Share of real IL cations | Pool ions with a real IL cation at ≥ 0.4 |
+|---|---|---|---|
+| Protonated (remove H⁺ and a neutral molecule is left) | 48.3% | 15.9% | 3.1% |
+| Aromatic N⁺ (imidazolium, pyridinium) | 19.1% | 51.9% | 21.9% |
+| Quaternary ammonium | 15.9% | 23.6% | 18.1% |
+| Iminium-type N⁺ | 8.1% | 3.2% | 1.5% |
+| Phosphonium | 5.1% | 3.8% | 10.3% |
+| Sulfonium | 1.9% | 1.5% | 8.3% |
+
+(`data.md` gives 37.6% protonated; that counted protonated amines only, on a
+sample of the unfiltered pool.)
+
+- **Most of the pool is far from IL chemistry.** 9.4% of pool cations have a
+  real IL cation at ≥ 0.4 (about 78k), 2.2% at ≥ 0.55 and 0.5% at ≥ 0.7.
+  Pool cations average 2.2–3.0 rings (real: 1.15), and 49% of the protonated
+  ones contain an amide (real: 2%).
+- **IL chemistry is in there, though.** 55.2% of real IL cations have a close
+  analogue in the pool and 8.2% are in it exactly. The permanent-charge half
+  (418,512 ions) alone gives 49.5%; the protonated half alone gives 5.9%.
+- **The pool adds information about unseen cations.** Of the 285 held-out
+  validation cations, 53.3% have a close analogue among the training cations,
+  55.1% in the pool, and 70.2% in either.
+- **Leak.** 21 of the 285 held-out cations are in the pool exactly. They must
+  be removed before pretraining, and any "IL-like" filter must be defined from
+  the training cations only.
+- **Limits set by the ILGen authors' filters.** The pool holds only C, N, O,
+  S, P, F, Cl, Br and I, nothing above 38 heavy atoms and nothing above 17
+  rotatable bonds. 4.6% of real IL cations have more rotatable bonds than
+  that (long alkyl chains).
+
+Anions (364,311):
+
+- No borates at all, against 13.8% of real IL anions, because boron was
+  filtered out of the pool. Sulfonyl imides are 0.9% (real: 4.1%), and 14.3%
+  contain fluorine (real: 27.5%).
+- 53.5% are carboxylates (real: 31.9%), mostly drug-like acids: about 2 rings
+  per anion against 0.56 for real IL anions.
+- 36.5% of real IL anions have a close analogue in the pool; 11.3% of pool
+  anions have a real IL anion at ≥ 0.4.
+
+Reading: PubChem is a reasonable source for cations, but this extraction of it
+is about half protonated drug-like molecules and misses borates and long
+chains. For anions it is a poor fit.
+
 ## Open decisions
 
 - 2D (SMILES or graph) or 3D (atoms with coordinates, FlowMol-style). Our
