@@ -20,9 +20,13 @@ Usage:
     python investigate/pubchem_extract.py    # about 10 minutes after the download
 
 Prints the counts and writes them to
-data/investigate/pubchem_extract/summary.json.
+data/investigate/pubchem_extract/summary.json. Also writes one row per
+distinct ion and per distinct salt (cations.csv.gz, anions.csv.gz,
+pairs.csv.gz in the same folder), which pubchem_ion_rules.py reads.
 """
 
+import csv
+import gzip
 import json
 import multiprocessing
 import os
@@ -175,6 +179,24 @@ def profile(rows: list[tuple], label: str) -> dict:
     return result
 
 
+# ---------- tables for later probes ----------
+
+def write_ions(path, rows: dict[str, tuple], occurs: dict[str, set[str]]) -> None:
+    """One row per distinct ion: what `describe` found, and one 0/1 column per place it occurs in PubChem."""
+    with gzip.open(path, "wt", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["smiles", "kind", "has_carbon", "heavy_atoms", "rotatable_bonds", "elements_outside_ilgen_nine", *occurs])
+        for smiles, row in rows.items():
+            writer.writerow([smiles, row[1], int(row[2]), row[3], row[4], " ".join(row[5]), *(int(smiles in where) for where in occurs.values())])
+
+
+def write_pairs(path, pairs: set[tuple[str, str]]) -> None:
+    with gzip.open(path, "wt", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["cation", "anion"])
+        writer.writerows(sorted(pairs))
+
+
 # ---------- 3D conformers on offer ----------
 
 def conformer_counts(cids: list[int]) -> dict[int, int]:
@@ -270,6 +292,25 @@ def main() -> None:
     print(f"Distinct -1 anions anywhere in PubChem: {len(canonical_anions):,}, of which borates: {borates:,}")
     summary["all_permanent_cations"] = len(all_permanent)
     summary["all_anions"] = {"count": len(canonical_anions), "borates": borates}
+
+    # Tables: every distinct ion, and every distinct salt with a carbon-containing cation.
+    inorganic_partner = {anions[s][0] for s in found["anions_of_inorganic"] if s in anions}
+    write_ions(
+        CACHE / "cations.csv.gz",
+        canonical_cations,
+        {"alone": set(single_cations), "in_salt": {c for c, _ in pairs}},
+    )
+    write_ions(
+        CACHE / "anions.csv.gz",
+        canonical_anions,
+        {
+            "alone": set(single_anions),
+            "with_organic_cation": {a for _, a in pairs},
+            "with_permanent_cation": {a for _, a in permanent_pairs},
+            "with_inorganic_cation": inorganic_partner,
+        },
+    )
+    write_pairs(CACHE / "pairs.csv.gz", pairs)
 
     # 3. The real ILs.
     ils = load_molecules().ils()

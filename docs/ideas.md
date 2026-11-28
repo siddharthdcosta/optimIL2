@@ -306,6 +306,65 @@ over-represents solids among unfamiliar cations, which makes it too low.
 Reading: PubChem is a source of structures, of real pairings, and of evidence
 that a salt was made. Melting points have to come from somewhere else.
 
+### Proposed: which PubChem ions to pretrain an ion model on
+
+From `investigate/pubchem_ion_rules.py`, run 2026-11-28. Each rule was judged
+by how many PubChem ions it removes and how many real IL ions it would remove.
+Size limits are the size that 99% of the real IL ions stay within. Not built
+yet, and whether pretraining on this set helps is untested.
+
+Cations, rules applied in order:
+
+| Rule | PubChem cations left | Real IL cations left (of 2,930) |
+|---|---|---|
+| Net charge +1 | 1,480,548 | 2,930 |
+| Contains carbon | 1,479,058 | 2,928 |
+| One clear charged atom | 1,446,051 | 2,926 |
+| Only elements found in real ILs (C N O S P F Cl Br I B Al) | 1,418,967 | 2,926 |
+| At most 38 heavy atoms | 1,112,636 | 2,898 |
+
+What is left splits into two groups that should be treated differently:
+
+| | Permanent charge | Protonated |
+|---|---|---|
+| PubChem cations | 629,310 | 483,326 |
+| Share of real IL cations | 84% | 16% |
+| Within 0.5 similarity of a known IL cation (sample of 5,000) | 8% | 1.5% |
+| Below 0.3 similarity | 62% | 81% |
+| Validation cations inside (must be removed) | 147 of 285 | 21 of 285 |
+
+- **Permanent charge: take all 629,310.**
+- **Protonated: take only those with at most 20 heavy atoms, 130,835.** Taken
+  whole, protonated cations would be 43% of the set against 16% of real IL
+  cations, and they are mostly drug molecules. Real protic IL cations are
+  small (median 11 heavy atoms, 87% at most 20). The limit of 20 brings the
+  share to 17%.
+- **Remove the validation cations.** Our own extraction finds most real IL
+  cations, so most held-out cations are in it. With the ILGen pool it was 21.
+- That gives about 760k cations. A lower size limit is the cheapest way to
+  shrink it if 3D compute is short: at most 30 heavy atoms leaves 469k
+  permanent-charge cations and still covers 96% of the real ones; at most 25
+  leaves 340k and covers 90%.
+
+Anions, after the element rule and a limit of 34 heavy atoms:
+
+| Set | Anions | Real IL anions in it (of 436) | Real ILs that use them |
+|---|---|---|---|
+| Every anion | 436,790 | 384 | 98.0% |
+| Seen in a salt with an organic cation | 13,282 | 288 | 88.9% |
+| Seen in a salt with a permanent-charge cation | 6,538 | 273 | 88.3% |
+
+- **Take the 13,282 that have served as a counter-ion, plus the real IL
+  anions.** The other 97% are acids with a proton removed (37% carboxylates)
+  that nobody has paired with an organic cation.
+- 201,372 PubChem salts have both a passing permanent-charge cation and a
+  passing anion (141,884 distinct cations); 79,209 of them are not halides.
+
+Still open: whether to keep everything or only the part near real ILs. Only
+8% of the permanent-charge cations are within 0.5 of a known IL cation (about
+52k); 62% are unrelated. That can only be settled by training on both and
+comparing on the validation set.
+
 ## What "IL-like" means, and how far it can be trusted
 
 An ionic liquid is defined by behaviour: a salt that melts below 100 °C.
