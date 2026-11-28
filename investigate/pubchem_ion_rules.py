@@ -15,9 +15,10 @@ rule is judged two ways:
      PubChem's protonated cations are mostly drugs.
   3. What the remaining cations look like: kinds of charge, closeness to real
      IL cations, and how many validation cations they contain (a leak).
-  4. Anions: three candidate sets (every anion, anions seen as the partner of
-     an organic cation, anions seen as the partner of a permanent-charge
-     cation), each with how many real IL anions it contains.
+  4. Anions: candidate sets (every anion, anions seen as the partner of an
+     organic cation, anions seen as the partner of a permanent-charge cation,
+     every small anion), each with how many real IL anions it contains and
+     how close its members are to real IL anions.
   5. Salts whose anion passes and whose cation passes with a permanent charge.
 
 "Real IL ions" are the ions of the cleaned real ILs (il_molecules.py).
@@ -52,7 +53,7 @@ from optimil2.paths import DATA
 TABLES = DATA / "investigate" / "pubchem_extract"
 CACHE = DATA / "investigate" / "pubchem_ion_rules"
 NINE = {"C", "N", "O", "S", "P", "F", "Cl", "Br", "I"}  # the tables list each ion's elements outside these
-SIZE_STEPS = (20, 25, 30, 40, 50, 60)
+SIZE_STEPS = (15, 20, 25, 30, 40, 50, 60)
 BINS = ((0.7, 1.01), (0.5, 0.7), (0.3, 0.5), (0.0, 0.3))
 SAMPLE = 5_000
 
@@ -145,7 +146,7 @@ def by_size(ions: list[dict], real: list[dict]) -> dict:
         kept = sum(ion["heavy_atoms"] <= limit for ion in ions)
         real_kept = sum(ion["heavy_atoms"] <= limit for ion in real)
         result[limit] = {"pubchem": kept, "real": real_kept}
-        print(f"  at most {limit} heavy atoms: {kept:>9,} in PubChem, {100 * real_kept / len(real):5.1f}% of the real IL cations of this kind")
+        print(f"  at most {limit} heavy atoms: {kept:>9,} in PubChem, {100 * real_kept / len(real):5.1f}% of the real IL ions of this kind")
     return result
 
 
@@ -160,23 +161,23 @@ def kinds(label: str, ions: list[dict], real: list[dict]) -> dict:
     return {"pubchem": dict(counts.most_common()), "real": dict(real_counts.most_common())}
 
 
-def closeness(ions: list[dict], known: set[str]) -> dict:
-    """Similarity of a random sample to the nearest known IL cation."""
+def closeness(ions: list[dict], known: set[str], what: str = "cation") -> dict:
+    """Similarity of a random sample to the nearest known IL ion of the same sign."""
     known_fps = [_generator.GetFingerprint(Chem.MolFromSmiles(s)) for s in sorted(known)]
     sample = random.Random(0).sample(ions, min(SAMPLE, len(ions)))
     groups = Counter()
     for ion in sample:
         if ion["smiles"] in known:
-            groups["is a known IL cation"] += 1
+            groups[f"is a known IL {what}"] += 1
             continue
         fp = _generator.GetFingerprint(Chem.MolFromSmiles(ion["smiles"]))
         nearest = max(DataStructs.BulkTanimotoSimilarity(fp, known_fps))
         for low, high in BINS:
             if low <= nearest < high:
-                groups[f"nearest known IL cation {low:.1f}-{min(high, 1.0):.1f}"] += 1
-    print(f"A random {len(sample):,} of them by similarity to known IL cations (estimated count in brackets):")
+                groups[f"nearest known IL {what} {low:.1f}-{min(high, 1.0):.1f}"] += 1
+    print(f"A random {len(sample):,} of them by similarity to known IL {what}s (estimated count in brackets):")
     result = {}
-    for name in ["is a known IL cation"] + [f"nearest known IL cation {low:.1f}-{min(high, 1.0):.1f}" for low, high in BINS]:
+    for name in [f"is a known IL {what}"] + [f"nearest known IL {what} {low:.1f}-{min(high, 1.0):.1f}" for low, high in BINS]:
         share = groups[name] / len(sample)
         result[name] = {"share": share, "estimated_count": round(share * len(ions))}
         print(f"  {name:40s} {100 * share:5.1f}%  ({round(share * len(ions)):,})")
@@ -243,7 +244,12 @@ def main() -> None:
         (f"at most {anion_size} heavy atoms", lambda ion: ion["heavy_atoms"] <= anion_size),
     ]
     kept_anions, steps = funnel("Anions: rules applied in order", anions, real_anions, anion_rules)
-    summary["anions"] = {"rules": steps, "sets": {}}
+    print()
+    summary["anions"] = {
+        "rules": steps,
+        "by_size_limit": by_size([ion for ion in anions if anion_rules[0][1](ion)], real_anions),
+        "sets": {},
+    }
     known_anions = {ion["smiles"] for ion in real_anions}
     il_anion_use = Counter(il.anion for il in ils)
     candidates = (
@@ -253,6 +259,8 @@ def main() -> None:
     )
     print("\nCandidate anion sets (after the rules above):")
     print(f"  {'':50s} {'anions':>9s} {'real IL anions in it':>21s} {'real ILs using them':>20s}")
+    small = summary["real_anions"]["heavy_atoms"]["p90"]
+    candidates += ((f"every anion with at most {small} heavy atoms", lambda ion: ion["heavy_atoms"] <= small),)
     for name, keep in candidates:
         members = [ion for ion in kept_anions if keep(ion)]
         smiles = {ion["smiles"] for ion in members}
@@ -267,6 +275,8 @@ def main() -> None:
         }
         print(f"  {name:50s} {len(members):>9,} {len(covered):>14,} of {len(known_anions):,} {100 * used / len(ils):>19.1f}%")
         print(f"    {'most common kinds:':20s} {', '.join(f'{kind} {100 * n / len(members):.0f}%' for kind, n in top)}")
+        print(f"    median size {int(statistics.median(ion['heavy_atoms'] for ion in members))} heavy atoms")
+        summary["anions"]["sets"][name]["closeness"] = closeness(members, known_anions, "anion")
 
     # 5. Salts whose two ions both pass.
     anion_smiles = {ion["smiles"] for ion in kept_anions}

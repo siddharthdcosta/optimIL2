@@ -346,19 +346,46 @@ What is left splits into two groups that should be treated differently:
   permanent-charge cations and still covers 96% of the real ones; at most 25
   leaves 340k and covers 90%.
 
-Anions, after the element rule and a limit of 34 heavy atoms:
+Anions, after the element rule and a limit of 34 heavy atoms (99% of real IL
+anions). "Near" is within 0.5 similarity of a known IL anion and "unrelated"
+is below 0.3, both on samples of 5,000:
 
-| Set | Anions | Real IL anions in it (of 436) | Real ILs that use them |
-|---|---|---|---|
-| Every anion | 436,790 | 384 | 98.0% |
-| Seen in a salt with an organic cation | 13,282 | 288 | 88.9% |
-| Seen in a salt with a permanent-charge cation | 6,538 | 273 | 88.3% |
+| Set | Anions | Real IL anions in it (of 436) | Near a real IL anion | Unrelated |
+|---|---|---|---|---|
+| Every anion | 436,790 | 384 | 3.9%, about 17,000 | 64% |
+| Every anion with at most 19 heavy atoms | 202,184 | 358 | 5.1%, about 10,000 | 56% |
+| Seen in a salt with an organic cation | 13,282 | 288 | 14.5%, about 1,900 | 45% |
+| Seen in a salt with a permanent-charge cation | 6,538 | 273 | 20.2%, about 1,300 | 37% |
 
-- **Take the 13,282 that have served as a counter-ion, plus the real IL
-  anions.** The other 97% are acids with a proton removed (37% carboxylates)
-  that nobody has paired with an organic cation.
+- **Take all 436,790.** The first version of this proposal took only the
+  13,282 that have served as a counter-ion. That set is more concentrated,
+  but it drops about 15,000 of the 17,000 anions that are near a real IL
+  anion, so it throws away most of the relevant ones as well. The full set is
+  also no further from real IL anions (64% unrelated) than the
+  permanent-charge cations are from real IL cations (62%), and those are
+  taken whole.
+- Keep "has served as a counter-ion" as a column, not a filter. With only 436
+  real anions to fine-tune on, generated anions will stay closer to the
+  pretraining set than generated cations will. If they come out looking like
+  drug acids, give the counter-ion anions more weight.
+- If 3D compute is short, lower the size limit as for cations: at most 25
+  heavy atoms leaves 316k and covers 97% of real IL anions; at most 20 leaves
+  221k and covers 92%.
 - 201,372 PubChem salts have both a passing permanent-charge cation and a
   passing anion (141,884 distinct cations); 79,209 of them are not halides.
+
+One model for both signs, not one per sign (a recommendation, untested):
+
+- The model is told which sign to make. Chains, rings and bond geometry are
+  the same chemistry in cations and anions, and anions have the least real
+  data, so they gain the most from sharing.
+- Unequal counts are handled by how batches are drawn (a fixed ratio of
+  cations to anions), so they are not a reason to split.
+- A model that handles both ions can later be given the partner ion as input
+  and learn from the PubChem salts which ions go together. Two separate
+  models cannot.
+- ILGen-ion trains two separate models. Split ours as well if anion quality
+  turns out worse than a dedicated anion model gives.
 
 Still open: whether to keep everything or only the part near real ILs. Only
 8% of the permanent-charge cations are within 0.5 of a known IL cation (about
