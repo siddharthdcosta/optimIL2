@@ -25,7 +25,7 @@ random sample of the PubChem cations and anions proposed for pretraining:
 are left out, as in molgraph.py. The PubChem ions are those that pass the
 rules proposed in docs/ideas.md (the limits below repeat that proposal).
 
-Reads the ion tables written by pubchem_extract.py.
+Reads the broad pretraining ion tables written by scripts/data/filter_ions.py.
 
 Usage:
     python scripts/data/filter_ions.py    # once, about 10 minutes

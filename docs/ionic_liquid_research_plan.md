@@ -12,6 +12,8 @@ For a concrete demonstration, use a fresh random seed to generate both ions; the
 
 ## Use the data already identified in your brief
 
+The counts in this table describe the original pilot. For the ILGen-independent run, use the recommended PubChem, NIST ILThermo and historical CEMP inputs and the audited coverage below. Train on resolved pair structures across the available temperature coverage. Use the measured subset for post-generation screening. [Current data scope and counts](data.md)
+
 | Material | What your team measured | What it should teach |
 |---|---:|---|
 | Filtered PubChem single ions | 760,145 cations (629,310 permanent charge + 130,835 protonated), 436,790 anions | How to generate a chemically valid molecular graph of each sign. The brief describes filtered pools and proposes materializing the pretraining set. Use the existing extraction and filters. |

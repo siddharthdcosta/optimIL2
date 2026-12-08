@@ -2,101 +2,55 @@
 
 ## Setup
 
-Requires Python 3.12.
-
-**With conda:**
-
-```bash
-conda env create -f environment.yml
-conda activate optimIL2
-```
-
-**Without conda:**
+Use Python 3.12 on Linux or macOS, a JDK with the Java source launcher (11 or newer), curl and gzip. Install the package in your environment, then fetch the pinned OPSIN parser once. Processing runs offline.
 
 ```bash
 python3.12 -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e .   # installs dependencies plus this package
+source .venv/bin/activate
+pip install -e .
+python scripts/setup/folders.py
+python scripts/setup/opsin.py
 ```
 
-**Then, with the environment active, run from the repo root:**
-
-```bash
-python scripts/setup/folders.py   # creates the gitignored folders (data/, data/raw/, data/processed/, repos/)
-python scripts/setup/repos.py     # clones FlowMol and ILGen (code only) into repos/
-```
-
-Both are safe to re-run. The cloned repos are for reading only: do not install them or their environments into `optimIL2`.
+Set `OPTIMIL2_DATA` before running the scripts to select a data volume. The default is the top-level `data/`. The optional `scripts/setup/repos.py` fetches the FlowMol reference code.
 
 ## Data
 
-Download the datasets (run from the repo root, with the environment active):
+| Stage | Tracked implementation | Files on the data volume |
+|---|---|---|
+| Download | `src/optimil2/data/raw/` | `raw/IL/ilthermo/<release>/ilthermo.sqlite`, pinned exports in `raw/IL/{cemp,cemp_ml}/<snapshot>/`, and `raw/pubchem/CID-SMILES.gz` |
+| Process | `src/optimil2/data/process/` | `process/IL/` holds compounds, validated pairs, systems, observations and the structure review queue. `process/pubchem/` holds the reusable inventory and filtered SMILES and observed pairs per strictness level. |
+| Build | `src/optimil2/data/build/` | `build/IL/{graphs,strings}/` and `build/pubchem/<level>/` hold tensors, split assignments, vocabularies and build statistics. |
 
 ```bash
-python scripts/data/ilgen.py   # ILGen real ILs and PubChem ions, about 70 MB, under a minute
+python scripts/data/get_ions.py
+python scripts/data/get_ils.py
+python scripts/data/process_ils.py
+python scripts/data/filter_ions.py --strictness 0
+python scripts/data/build_graphs.py
+python scripts/data/build_ion_graphs.py --strictness 0
+python scripts/data/build_strings.py
 ```
 
-This saves untouched files to `data/raw/`, each folder with a `manifest.json`
-recording the source URL and checksum of every file:
+The two downloads can run concurrently. NIST saves each successful dataset request and resumes on rerun. The PubChem inventory is reused when its source checksum matches. Filtering uses the training IL reference and excludes held-out ion skeletons. Use the same IL split flags across filtering and building. `--ion-val-fraction` controls the separate PubChem pretraining split.
 
-| Folder | Contents |
-|---|---|
-| `data/raw/ilgen/` | 7,505 real ILs (`collected_ils.csv`), their cations and anions, 2,206 melting points, and ILGen's predicted pairs (`expanded_ils.csv`, not real ILs) |
-| `data/raw/pubchem_ions/` | 903,584 cations and 401,473 anions extracted from PubChem by the ILGen authors, used for pretraining |
+`process_ils.py --melting-below-k 373.15` also writes a low-melting view. All eligible pairs stay in `pairs.csv`, including salts observed only as mixture components. Pure and mixture measurements retain source links. The CEMP prediction workbook stays in raw storage. Review decisions live in version control. [Data schema, validation and coverage](docs/data.md)
 
-Safe to re-run: files already downloaded are skipped. The ILGen repos have no
-license, so keep these files local and do not redistribute them.
+For a shorter run, use `get_ils.py --limit 2` and `process_ils.py --preview 2`. This reads the complete CEMP experimental exports and two NIST datasets per system size. Its output data root is `$OPTIMIL2_DATA/previews/nist_2`. To run the IL builders on that preview, point `OPTIMIL2_DATA` there.
 
-Then process them:
+## Sherlock
+
+Submit from the repository root. The jobs load the tested Python, Java and X11 modules, use a shared venv and store datasets on scratch by default. Jobs 01 and 02 run independently. Job 03 uses both results.
 
 ```bash
-python scripts/data/filter_charge.py   # keeps +1 cations and -1 anions, about 1 minute
+mkdir -p logs
+env_job=$(sbatch --parsable jobs/00_env.sbatch)
+il_job=$(sbatch --parsable --dependency=afterok:$env_job jobs/01_ils.sbatch)
+pub_job=$(sbatch --parsable --dependency=afterok:$env_job jobs/02_pubchem.sbatch)
+sbatch --dependency=afterok:$il_job:$pub_job jobs/03_ions.sbatch
 ```
 
-This writes `data/processed/pubchem_ions/`: 834,945 cations and 364,311 anions,
-plus a `summary.json` with how many ions were kept and dropped.
-
-```bash
-python scripts/data/build_graphs.py   # real ILs as graph tensors, about 15 seconds
-```
-
-This writes `data/processed/il_graphs/`. Each IL is one graph of heavy atoms
-with two disconnected parts (cation and anion), padded to 56 atom slots:
-
-| File | Contents |
-|---|---|
-| `train.pt`, `val.pt` | 6,107 and 744 ILs. `x` holds the atom class of each slot, `e` the bond class of each slot pair. The split holds out whole cations. |
-| `vocab.json` | The 23 atom classes (element with charge, such as `N+`; class 0 is an empty slot) and 4 bond classes (none, single, double, triple) |
-| `stats.json` | Rows kept and dropped, split sizes, class counts, and the class frequencies of the train split |
-| `molecules.csv` | SMILES of every kept IL, with its split and its row in the tensors |
-| `dropped.csv` | The 657 source rows that were dropped, each with the reason |
-
-The choices behind these numbers are explained at the top of
-`src/optimil2/data/processing/il_molecules.py` (which ILs are kept, and the
-split) and `src/optimil2/data/processing/molgraph.py` (graph format). Load a
-split with `optimil2.data.graph_dataset.ILGraphs`.
-
-```bash
-python scripts/data/build_strings.py   # the same ILs as character tokens, about 15 seconds
-```
-
-This writes `data/processed/il_strings/`, the data of the string baseline
-model. Each IL is its SMILES (`cation.anion`) with one token per character,
-padded to 128 positions:
-
-| File | Contents |
-|---|---|
-| `train.pt`, `val.pt` | The same 6,107 and 744 ILs as the graphs, in the same row order. `tokens` holds the character class of each position. |
-| `vocab.json` | The 31 character classes (30 characters; class 0 is padding) |
-| `stats.json` | Rows kept and dropped, split sizes, character counts, and the class frequencies of the train split |
-| `molecules.csv`, `dropped.csv` | Identical to the files in `il_graphs/` |
-
-Both builders take their ILs and their split from `il_molecules.py`, so the two
-folders hold the same molecules as long as both are built with the same
-options. `build_strings.py` says so when it finishes, or warns if they differ.
-The string format is explained at the top of
-`src/optimil2/data/processing/molstring.py`. Load a split with
-`optimil2.data.string_dataset.ILStrings`.
+For a durable research snapshot, copy the selected release, source manifests, processed catalogue and split assignments to persistent project storage. [Sherlock storage](https://www.sherlock.stanford.edu/docs/storage/)
 
 ## Models
 
@@ -117,7 +71,7 @@ the one noise process in `noise.py`: classes are redrawn from their training
 frequencies (marginal transitions), on a cosine schedule with 500 steps, and
 sampling uses the same posterior. Both train on cross-entropy against the
 clean classes, on the same ILs with the same split, and both are scored by
-`optimil2.evaluation`. What differs:
+`optimil2.evaluation`. The dimensions below describe the historical baseline. Builders derive current class counts from the catalogue.
 
 | | Graph model | String model |
 |---|---|---|
@@ -137,7 +91,7 @@ python scripts/model/smoke_test_string.py   # string model, about 25 seconds
 
 Each builds its model with random weights and runs forward passes on real ILs,
 one backward pass and full sampling, on CPU and on MPS if available. The
-string test needs both `data/processed/` folders: it also checks that they
+string test needs both `data/build/IL/` folders: it also checks that they
 hold the same ILs row for row. Samples from the untrained models are not valid
 molecules; that is expected.
 
@@ -145,11 +99,11 @@ molecules; that is expected.
 from optimil2.model_primitive.diffusion import build_model
 from optimil2.model_primitive.string_diffusion import build_string_model
 
-graph_model = build_model()            # random weights, sized from data/processed/il_graphs/
+graph_model = build_model()            # random weights, sized from data/build/IL/graphs/
 parts = graph_model.loss(x0, e0)       # x0: (B, 56) atom classes, e0: (B, 56, 56) bond classes
 x, e = graph_model.sample(8)           # 8 generated graphs
 
-string_model = build_string_model()    # random weights, sized from data/processed/il_strings/
+string_model = build_string_model()    # random weights, sized from data/build/IL/strings/
 parts = string_model.loss(tokens0)     # tokens0: (B, 128) character classes
 tokens = string_model.sample(8)        # 8 generated strings
 ```
@@ -160,10 +114,10 @@ tokens = string_model.sample(8)        # 8 generated strings
 go through the same code:
 
 ```python
-from optimil2.data.processing import molgraph, molstring
-from optimil2.data.processing.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.processing.il_molecules import split_smiles
-from optimil2.data.processing.il_strings import IL_STRINGS_DIR
+from optimil2.data import molgraph, molstring
+from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
+from optimil2.data.build.il_molecules import split_smiles
+from optimil2.data.build.il_strings import IL_STRINGS_DIR
 from optimil2.evaluation import evaluate
 
 train_smiles = split_smiles(IL_GRAPHS_DIR, "train")   # IL_STRINGS_DIR gives the same list
