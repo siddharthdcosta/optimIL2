@@ -31,3 +31,10 @@ from optimil2.model.train import fit, fixed_batches
 DEFAULTS = {"lr": 1e-4, "steps": 60_000, "batch_size": 256, "eval_every": 1_000}
 
 
+def balanced(sign: Tensor, seed: int, number: int) -> Tensor:
+    """Rows of pass `number` with as many cations as anions: all of the scarcer sign, a fresh draw of the other."""
+    cations, anions = (sign > 0).nonzero()[:, 0], (sign < 0).nonzero()[:, 0]
+    few, many = sorted((cations, anions), key=len)
+    generator = torch.Generator().manual_seed(seed * 7_919 + number)
+    drawn = many[torch.randperm(len(many), generator=generator)[: len(few)].to(many.device)]
+    return torch.cat([few, drawn])
