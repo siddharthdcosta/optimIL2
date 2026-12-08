@@ -8,6 +8,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -51,11 +52,17 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download_file(url: str, dest: Path, expected: str | None = None) -> bool:
-    """Resume transfers and publish only complete downloads. Serialize writers per file."""
+@contextmanager
+def download_lock(dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.with_suffix(dest.suffix + ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def download_file(url: str, dest: Path, expected: str | None = None) -> bool:
+    """Resume transfers and publish only complete downloads. Serialize writers per file."""
+    with download_lock(dest):
         if dest.is_file():
             if expected and sha256_of(dest) != expected:
                 raise FetchError(f"Checksum mismatch for {dest}")

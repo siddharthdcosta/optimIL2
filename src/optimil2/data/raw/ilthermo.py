@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from optimil2.data.raw.download import FetchError, fetch_bytes, sha256_of, write_manifest
+from optimil2.data.raw.download import FetchError, download_lock, fetch_bytes, sha256_of, write_manifest
 from optimil2.paths import RAW_IL
 
 BASE = "https://ilthermo.boulder.nist.gov/ILT2"
@@ -55,13 +55,18 @@ def download_ilthermo(out: Path = RAW_IL, delay=0.5, limit=0):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / (f"preview_{limit}.sqlite" if limit else "ilthermo.sqlite")
     manifest = path.with_suffix(".manifest.json")
-    if manifest.exists():
-        expected = json.loads(manifest.read_text())["files"][path.name]["sha256"]
-        if not path.is_file() or sha256_of(path) != expected:
-            raise FetchError(f"Checksum mismatch for archived snapshot {path}")
-        return path
-    archive_release(path, status, delay, limit)
-    write_manifest(folder, "NIST ILThermo", {path.name: BASE}, manifest.name)
+    with download_lock(path):
+        if manifest.exists():
+            expected = json.loads(manifest.read_text())["files"][path.name]["sha256"]
+            if not path.is_file() or sha256_of(path) != expected:
+                raise FetchError(f"Checksum mismatch for archived snapshot {path}")
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                archived = dict(db.execute("SELECT key,value FROM metadata"))
+            if archived["status"] != status:
+                raise FetchError("ILThermo statistics changed within the same release")
+            return path
+        archive_release(path, status, delay, limit)
+        write_manifest(folder, "NIST ILThermo", {path.name: BASE}, manifest.name)
     return path
 
 
