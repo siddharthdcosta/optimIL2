@@ -115,3 +115,39 @@ def tree_inclusion(bonds: Tensor, mask: Tensor, bond_mask: int) -> Tensor:
     stranded = ~components(shown | hidden)[:, 0].masked_fill(~mask, True).all(-1)
     flags = torch.stack([value, (together & hidden).double(), stranded[:, None, None].expand_as(value).double()], -1)
     return flags.float()
+
+
+def walk_features(bonds: Tensor, mask: Tensor, bond_mask: int, steps: int) -> tuple[Tensor, Tensor]:
+    """How the revealed bonds connect every pair of atoms, as walks of 1 to `steps` bonds.
+
+    Returns (M, N, N, steps + 1) for the pairs and (M, N, steps) for the atoms.
+
+    Channel k of the pair features is entry (i, j) of S^(k+1), where S is the
+    adjacency matrix of the revealed bonds scaled by 1 / sqrt(degree) on both
+    sides: the weight of the walks of k + 1 bonds from i to j. The last
+    channel says whether any walk joins them, however long. The atom
+    features are the diagonals: the weight of walks that return to the atom
+    after k + 1 bonds, which is how an atom knows the size of a ring it is in.
+
+    The atoms have no names. Two carbons with the same surroundings get the
+    same vector, so without this the pair (i, j) could not tell whether i
+    and j are two bonds apart or twenty, or in different fragments, and
+    could not judge whether a bond between them closes a three-ring, closes
+    a six-ring or joins two pieces. Everything here is computed from the
+    revealed bonds alone and moves with a permutation of the slots.
+    """
+    eye = torch.eye(mask.shape[1], dtype=torch.bool, device=mask.device)
+    real = mask[:, :, None] & mask[:, None, :] & ~eye
+    with torch.autocast(bonds.device.type, enabled=False):  # powers of small numbers need full precision
+        shown = ((bonds > 0) & (bonds < bond_mask) & real).float()
+        scale = shown.sum(-1).clamp(min=1).rsqrt()
+        step = scale[:, :, None] * shown * scale[:, None, :]
+        powers = [step]
+        for _ in range(steps - 1):
+            powers.append(powers[-1] @ step)
+        reach = shown + eye
+        for _ in range(max(1, math.ceil(math.log2(mask.shape[1])))):
+            reach = (reach @ reach).clamp(max=1)
+        walks = torch.stack(powers, -1)
+        returns = torch.diagonal(walks, dim1=1, dim2=2).transpose(1, 2)
+        return torch.cat([walks, reach[..., None]], -1), returns
