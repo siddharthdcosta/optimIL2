@@ -34,3 +34,22 @@ from optimil2.paths import IL_PAIRS
 DEFAULTS = {"members": 8, "hidden": 256, "dropout": 0.2, "epochs": 300, "lr": 1e-3, "weight_decay": 1e-2, "seed": 0}
 
 
+def melting_salts(pairs: Path = IL_PAIRS) -> list[tuple[str, str, float]]:
+    """(cation SMILES, anion SMILES, kelvin) for every catalogue salt with a measured normal melting point.
+
+    The SMILES are the canonical ones the rest of the project compares by
+    (molgraph.read_ion: no stereo, no isotopes). Salts that differ only in
+    stereo labels are merged, their reports pooled.
+    """
+    reports: dict[tuple[str, str], list[float]] = {}
+    with pairs.open(newline="") as file:
+        for row in csv.DictReader(file):
+            values = json.loads(row["normal_melting_K"] or "[]")
+            if not values:
+                continue
+            try:
+                salt = (read_ion(row["cation"]).smiles, read_ion(row["anion"]).smiles)
+            except Rejected:
+                continue
+            reports.setdefault(salt, []).extend(float(value) for value in values)
+    return [(cation, anion, float(torch.tensor(values).median())) for (cation, anion), values in reports.items()]
