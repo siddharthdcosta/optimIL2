@@ -38,3 +38,7 @@ def main() -> None:
     )
     print(json.dumps(result, indent=2))
     print(f"Saved to {MODEL_DIR / args.name}")
+
+
+if __name__ == "__main__":
+    main()
