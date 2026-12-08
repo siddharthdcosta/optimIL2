@@ -151,3 +151,88 @@ def walk_features(bonds: Tensor, mask: Tensor, bond_mask: int, steps: int) -> tu
         walks = torch.stack(powers, -1)
         returns = torch.diagonal(walks, dim1=1, dim2=2).transpose(1, 2)
         return torch.cat([walks, reach[..., None]], -1), returns
+
+
+class StateEmbedding(nn.Module):
+    """Turn a partly revealed ion into one vector per atom and one per atom pair."""
+
+    def __init__(self, config: Config):
+        super().__init__()
+        width, pair_width = config.width, config.pair_width
+        self.atom_mask, self.bond_mask = config.num_atom_classes, config.num_bond_classes
+        self.max_atoms = config.max_atoms
+        self.atom = nn.Embedding(config.num_atom_classes + 1, width)  # the classes, then MASK
+        self.role = nn.Embedding(2, width)  # cation, anion
+        self.budget = nn.Embedding(2 * BUDGET_CLIP + 1, width)
+        self.degree = nn.Embedding(DEGREE_CLIP + 1, width)
+        self.valence = nn.Embedding(VALENCE_CLIP + 1, width)
+        self.open = nn.Linear(2, width)
+        self.ion = nn.Sequential(nn.Linear(3 * COUNT_WIDTH + 2, width), nn.GELU(), nn.Linear(width, width))
+        self.clock = (
+            nn.Sequential(nn.Linear(COUNT_WIDTH, width), nn.GELU(), nn.Linear(width, width))
+            if config.clock_inputs
+            else None
+        )
+        self.bond = nn.Embedding(config.num_bond_classes + 2, pair_width)  # the classes, MASK, then SELF
+        self.ends = nn.Linear(6, pair_width)
+        self.tree = nn.Linear(3, pair_width) if config.tree_feature else None
+        self.walk_steps = config.walk_steps
+        self.walks = nn.Linear(config.walk_steps + 1, pair_width) if config.walk_steps else None
+        self.returns = nn.Linear(config.walk_steps, width) if config.walk_steps else None
+        self.register_buffer("charges", torch.tensor([*config.atom_charges, 0]), persistent=False)
+        self.register_buffer("orders", torch.tensor([*config.bond_orders, 0, 0]), persistent=False)
+
+    def forward(self, state: State) -> tuple[Tensor, Tensor]:
+        mask = state.mask
+        eye = torch.eye(mask.shape[1], dtype=torch.bool, device=mask.device)
+        real = mask[:, :, None] & mask[:, None, :] & ~eye
+        hidden_atom = (state.atoms == self.atom_mask) & mask
+        hidden_bond = (state.bonds == self.bond_mask) & real
+
+        # Per atom: what its revealed bonds already say, and how many are still open.
+        order = self.orders[state.bonds] * real
+        degree, valence, unresolved = (order > 0).sum(-1), order.sum(-1), hidden_bond.sum(-1)
+        others = (state.size - 1).clamp(min=1)[:, None]
+        open_bonds = torch.stack([unresolved / 8, unresolved / others], -1)
+
+        # Per ion: how much is left to decide, and the charge the hidden atoms must still supply.
+        hidden_atoms = hidden_atom.sum(1)
+        hidden_pairs = hidden_bond.sum((1, 2)) // 2
+        all_pairs = (state.size * (state.size - 1) // 2).clamp(min=1)
+        budget = state.sign - (self.charges[state.atoms] * mask).sum(1)
+        ion = torch.cat(
+            [
+                sinusoid(state.size, COUNT_WIDTH, 2 * self.max_atoms),
+                sinusoid(hidden_atoms, COUNT_WIDTH, 2 * self.max_atoms),
+                sinusoid(hidden_pairs, COUNT_WIDTH, self.max_atoms**2),
+                (hidden_atoms / state.size)[:, None],
+                (hidden_pairs / all_pairs)[:, None],
+            ],
+            -1,
+        )
+        per_ion = (
+            self.role((state.sign < 0).long())
+            + self.budget(budget.clamp(-BUDGET_CLIP, BUDGET_CLIP) + BUDGET_CLIP)
+            + self.ion(ion)
+        )
+        if self.clock is not None:
+            per_ion = per_ion + self.clock(sinusoid(state.time * self.max_atoms, COUNT_WIDTH, 2 * self.max_atoms))
+        x = (
+            self.atom(state.atoms)
+            + per_ion[:, None, :]
+            + self.degree(degree.clamp(max=DEGREE_CLIP))
+            + self.valence(valence.clamp(max=VALENCE_CLIP))
+            + self.open(open_bonds)
+        )
+
+        # Per pair: its own state, and the same per-atom counts combined so that (i, j) and (j, i) agree.
+        counts = torch.stack([degree / 4, valence / 4, unresolved / 8], -1)
+        total = counts[:, :, None] + counts[:, None, :]
+        gap = (counts[:, :, None] - counts[:, None, :]).abs()
+        e = self.bond(state.bonds.masked_fill(eye, self.bond_mask + 1)) + self.ends(torch.cat([total, gap], -1))
+        if self.tree is not None:
+            e = e + self.tree(tree_inclusion(state.bonds, mask, self.bond_mask))
+        if self.walks is not None:
+            walks, returns = walk_features(state.bonds, mask, self.bond_mask, self.walk_steps)
+            x, e = x + self.returns(returns), e + self.walks(walks)
+        return x, e
