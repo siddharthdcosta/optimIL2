@@ -42,3 +42,34 @@ DEFAULTS = {
 }
 
 
+def train(out: Path, start: Path | None, data: Path = IL_GRAPHS_DIR, device: str = "cuda", **settings) -> dict:
+    """Train on the real IL pairs, from the checkpoint folder `start` or from scratch, into `out`.
+
+    `data` is the IL graph build. `settings` override Config fields.
+    """
+    settings = {**DEFAULTS, **settings}
+    if start is None:
+        model = IonPairFlow(Config.for_vocab(Vocab.load(data / "vocab.json"), **settings)).to(device)
+    else:
+        model = IonPairFlow.from_checkpoint(start, device, **settings)
+    config = model.config
+    torch.manual_seed(config.seed)
+    training, held_out = load_salts(data, "train").to(device), load_salts(data, "val").to(device)
+    lone = training.lone()
+    extra = int(round(config.lone_fraction * config.batch_size))
+    validation = {"val": fixed_batches(held_out, config.batch_size), "val_ions": fixed_batches(held_out.lone(), 256)}
+
+    def batches(number: int):
+        singles = iter(()) if extra == 0 else forever(number)
+        for rows in epoch(training.sizes, config.batch_size, config.seed, number):
+            batch = training.batch(rows)
+            yield batch if extra == 0 else join(batch, lone.batch(next(singles)))
+
+    def forever(number: int):
+        again = 0
+        while True:  # the lone ions are far fewer than the salts, so they go round several times per pass
+            yield from epoch(lone.sizes, extra, config.seed + 1, number * 1_000 + again)
+            again += 1
+
+    recorded = {"size_prior": SizePrior.from_salts(training).joint, "data": str(data), "start": str(start)}
+    return fit(model, batches, validation, out, **recorded)
