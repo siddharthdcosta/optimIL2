@@ -347,3 +347,55 @@ def encode_salts(pairs: list[tuple[str, str]], vocab: Vocab, processes: int = 8)
     usable = [(c, a) for c, a in pairs if c in row and a in row and ions.sign[row[c]] > 0 and ions.sign[row[a]] < 0]
     ions = ions.take(torch.arange(len(ions)))  # cut the table to its largest ion
     return Salts(ions, torch.tensor([row[c] for c, _ in usable]), torch.tensor([row[a] for _, a in usable]))
+
+
+class SizePrior:
+    """How many heavy atoms each ion of a salt gets, drawn before any label is sampled.
+
+    `joint[c, a]` is the probability of a cation of c atoms with an anion of
+    a atoms. It is the training histogram mixed with the product of its two
+    margins, so that a pair of sizes never seen together is possible as long
+    as each size was seen. Sizes are drawn once per comparison and reused by
+    every model compared, which keeps size differences out of the result.
+    """
+
+    def __init__(self, joint: Tensor):
+        self.joint = joint.double() / joint.double().sum()
+
+    @classmethod
+    def from_salts(cls, salts: Salts, smoothing: float = 0.1) -> "SizePrior":
+        sizes = salts.ions.size.cpu()
+        cation, anion = sizes[salts.cation.cpu()], sizes[salts.anion.cpu()]
+        width = int(sizes.max()) + 1
+        counts = torch.zeros(width, width, dtype=torch.float64)
+        counts.index_put_((cation, anion), torch.ones(len(cation), dtype=torch.float64), accumulate=True)
+        joint = counts / counts.sum()
+        margins = joint.sum(1)[:, None] * joint.sum(0)[None, :]
+        return cls((1 - smoothing) * joint + smoothing * margins)
+
+    @classmethod
+    def from_ions(cls, ions: Ions) -> "SizePrior":
+        """Independent sizes per sign, for a source of lone ions."""
+        sizes, sign = ions.size.cpu(), ions.sign.cpu()
+        width = int(sizes.max()) + 1
+        cation = torch.bincount(sizes[sign > 0], minlength=width).double()
+        anion = torch.bincount(sizes[sign < 0], minlength=width).double()
+        return cls(cation[:, None] * anion[None, :])
+
+    def draw(self, count: int, generator: torch.Generator) -> tuple[Tensor, Tensor]:
+        """(cation sizes, anion sizes) of `count` salts."""
+        flat = torch.multinomial(self.joint.flatten(), count, replacement=True, generator=generator)
+        return flat // self.joint.shape[1], flat % self.joint.shape[1]
+
+    def draw_partner(self, sign: int, count: int, generator: torch.Generator, given: int | None = None) -> Tensor:
+        """Sizes of `count` ions of one sign, for completing a salt whose other ion is given.
+
+        `given` is the size of the other ion. Sizes are drawn from the
+        histogram's row or column for it; a size never seen, or none, falls
+        back to the sizes of that sign over all salts.
+        """
+        table = self.joint if sign > 0 else self.joint.T  # rows: the wanted sign
+        weights = table.sum(1)
+        if given is not None and given < table.shape[1] and table[:, given].sum() > 0:
+            weights = table[:, given]
+        return torch.multinomial(weights, count, replacement=True, generator=generator)
