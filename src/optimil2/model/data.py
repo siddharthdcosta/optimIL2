@@ -237,3 +237,44 @@ def load_ions(folder: Path, split: str) -> tuple[Ions, Vocab]:
     """One split of a single-ion build (data/build/pubchem/<level>/) and its class numbering."""
     tensors = torch.load(folder / f"{split}.pt")
     return Ions(tensors["x"], tensors["e"], tensors["sign"]), Vocab.load(folder / "vocab.json")
+
+
+def load_salts(folder: Path, split: str) -> Salts:
+    """One split of the real ILs (data/build/IL/graphs/), each graph cut into its cation and its anion.
+
+    The IL graphs hold both ions in one set of slots, cation atoms first
+    (data/molgraph.py). The cut is after the connected component of slot 0.
+    The table of ions holds each distinct ion once, by its SMILES.
+    """
+    tensors = torch.load(folder / f"{split}.pt")
+    x, e = tensors["x"], tensors["e"]
+    rows = [row for row in read_table(folder) if row["split"] == split]
+    if len(rows) != len(x):
+        raise RuntimeError(f"molecules.csv and {split}.pt disagree on the number of ILs")
+    reach = (e > 0) | torch.eye(x.shape[1], dtype=torch.bool)
+    for _ in range(6):  # paths double each round: 2^6 = 64 bonds reaches across any ion
+        reach = (reach.float() @ reach.float()) > 0
+    cut = reach[:, 0].sum(1)
+    total = (x != PAD).sum(1)
+    if not all(bool(reach[i, 0, : cut[i]].all()) for i in range(len(x))):
+        raise RuntimeError("cation atoms are not the first slots of every IL graph")
+
+    index: dict[tuple[int, str], int] = {}
+    blocks: list[tuple[Tensor, Tensor, int, str]] = []
+    cation, anion = [], []
+    for i, row in enumerate(rows):
+        spans = ((0, int(cut[i]), +1, row["cation"]), (int(cut[i]), int(total[i]), -1, row["anion"]))
+        for (start, stop, sign, smiles), member in zip(spans, (cation, anion)):
+            if (sign, smiles) not in index:
+                index[sign, smiles] = len(blocks)
+                blocks.append((x[i, start:stop], e[i, start:stop, start:stop], sign, smiles))
+            member.append(index[sign, smiles])
+    width = max(len(atoms) for atoms, *_ in blocks)
+    atoms = torch.full((len(blocks), width), PAD, dtype=torch.uint8)
+    bonds = torch.zeros((len(blocks), width, width), dtype=torch.uint8)
+    for i, (block_atoms, block_bonds, _, _) in enumerate(blocks):
+        atoms[i, : len(block_atoms)] = block_atoms
+        bonds[i, : len(block_atoms), : len(block_atoms)] = block_bonds
+    sign = torch.tensor([block[2] for block in blocks], dtype=torch.int8)
+    ions = Ions(atoms, bonds, sign, [block[3] for block in blocks])
+    return Salts(ions, torch.tensor(cation), torch.tensor(anion))
