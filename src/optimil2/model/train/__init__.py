@@ -167,3 +167,9 @@ def optimiser(model: IonPairFlow) -> torch.optim.Optimizer:
     for group in groups:
         group["peak"] = group["lr"]
     return torch.optim.AdamW(groups, weight_decay=config.weight_decay)
+
+
+def fixed_batches(source: LoneIons | Salts, batch_size: int, limit: int | None = None) -> list[Batch]:
+    """The first `limit` examples of a source as batches of similar size, the same batches every time."""
+    order = source.sizes.cpu()[:limit].argsort(stable=True)
+    return [source.batch(rows) for rows in order.split(batch_size)]
