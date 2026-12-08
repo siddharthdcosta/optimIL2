@@ -1,0 +1,73 @@
+"""The masked flow on ion pairs: how labels are hidden for training, what is optimised, and how salts are sampled.
+
+Every atom label and every within-ion bond label of a salt is a categorical
+variable. The flow hides labels behind a MASK symbol and the network learns
+to predict the hidden ones from the visible ones. Sampling starts with every
+label hidden and reveals a few per step, drawing each from the network's
+current prediction.
+
+Three symbols must not be confused. PAD is a slot beyond the ion's size, a
+batching device that carries no information. MASK is a label that exists but
+is still hidden. NO_BOND is a revealed fact: these two atoms are not bonded.
+MASK is an input symbol only: it is never a target and never sampled.
+
+Time. Each ion has its own clock t in [0, 1]: the share of its labels that
+are revealed, in expectation. t = 0 is fully hidden, t = 1 is the clean ion.
+MODEL.plan.md speaks of an ion's noise level, which is 1 - t: its "level 0"
+(fully revealed) is t = 1 here and its "level 1" (fully hidden) is t = 0.
+
+Decisions:
+- Independent clocks per ion in training. The two times of a salt are drawn
+  separately, uniform on [0, 1], so the network meets every combination of
+  how much of each ion is visible. The sampler advances each ion on its own
+  clock to match.
+- Endpoint snaps. Generating one ion for a given partner needs "partner
+  fully revealed", and scoring or guiding against no partner information
+  needs "partner fully hidden at its known size". Continuous draws give both
+  probability zero, so `snap_probability` of the salts have one ion, chosen
+  evenly, snapped to t = 1 or t = 0, evenly.
+- The loss is cross-entropy on hidden labels only. Per ion the atom term is
+  divided by the number of atoms and the bond term by the number of atom
+  pairs, the two are added (bond term times `edge_loss_weight`), and the
+  result is averaged over ions. A one-atom ion has no bond term. Dividing by
+  the size, not by the number of hidden labels, keeps a nearly complete ion
+  from counting as much as a nearly empty one.
+- All randomness of training and validation is a function of (seed, ion
+  key, draw number, label position), computed by hashing (`keyed_uniform`).
+  Two models with the same seed therefore see the same masks on the same
+  ions whatever their batch size or architecture, and a validation set is
+  masked identically every time it is scored. The differences this project
+  looks for are a few thousandths of a nat per label; they would drown in
+  mask-to-mask noise otherwise.
+- The sampler is monotone: a revealed label is final. Per step, a label
+  still hidden at time t is revealed with probability min(1, step / (1 - t)),
+  which makes its reveal time uniform on what remains of [0, 1]; the last
+  step starts from t < 1 and reveals everything left. Bonds are drawn once
+  per unordered pair and mirrored.
+- Guidance and the charge constraint change the distribution that is sampled
+  from, not the network. Guidance (`guidance` > 1) sharpens what is specific
+  to the partner: p is proportional to p_without^(1 - g) * p_with^g, where
+  p_without is the prediction with the partner fully hidden at its size. The
+  charge constraint masks atom classes that would leave the ion's total
+  charge unreachable; it is off by default so that charge errors are
+  measured, and it guarantees the total only, not valences.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import torch
+from torch import Tensor, nn
+from torch.nn import functional as F
+
+from optimil2.data.molgraph import encode, read_ion
+from optimil2.model.config import Config, load_checkpoint
+from optimil2.model.data import PAD, Batch, SizePrior, State, blank, read_out
+from optimil2.model.modules.backbone import Backbone
+from optimil2.model.modules.ion_heads import IonHeads
+
+# Streams of keyed randomness, so that no two decisions share a draw.
+TIME, SNAP, ATOMS, BONDS = range(4)
+CHARGE_RANGE = 8  # the charge constraint tracks sums from -8 to 8
+
+
