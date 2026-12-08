@@ -399,3 +399,11 @@ class SizePrior:
         if given is not None and given < table.shape[1] and table[:, given].sum() > 0:
             weights = table[:, given]
         return torch.multinomial(weights, count, replacement=True, generator=generator)
+
+
+def blank(sizes: Tensor, sign: Tensor, partner: Tensor) -> Batch:
+    """A batch of the given sizes with nothing in it yet: what a sampler starts from."""
+    width = int(sizes.max())
+    atoms = torch.zeros(len(sizes), width, dtype=torch.long, device=sizes.device)
+    bonds = torch.zeros(len(sizes), width, width, dtype=torch.long, device=sizes.device)
+    return Batch(atoms, bonds, sizes, sign, partner, torch.arange(len(sizes), device=sizes.device))
