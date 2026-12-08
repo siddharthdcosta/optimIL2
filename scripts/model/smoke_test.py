@@ -77,5 +77,21 @@ def masked(batch: Batch, config: Config, draw: int = 0) -> State:
     return corrupt(batch, draw_times(batch, config, 1, draw), config, 1, draw)
 
 
+class Fixed(torch.nn.Module):
+    """A stand-in network that predicts the same distribution for every label, whatever the state."""
+
+    def __init__(self, config: Config, atom_logits: torch.Tensor, bond_logits: torch.Tensor):
+        super().__init__()
+        self.config, self.heads = config, None
+        self.atom_logits, self.bond_logits = atom_logits, bond_logits
+
+    def forward(self, state: State):
+        count, width = state.atoms.shape
+        return (
+            self.atom_logits.to(state.atoms.device).expand(count, width, -1),
+            self.bond_logits.to(state.atoms.device).expand(count, width, width, -1),
+        )
+
+
 if __name__ == "__main__":
     main()
