@@ -100,3 +100,17 @@ class Tally:
         out["bond_recall"] = both / max(bonded, 1)
         out["bond_order_accuracy"] = right / max(bonded, 1)
         return out
+
+
+@torch.no_grad()
+def validate(model: IonPairFlow, batches: list[Batch], draws: int = 2) -> dict[str, float]:
+    """Score the model on fixed batches with fixed masks, `draws` different maskings of each."""
+    was_training = model.training
+    model.eval()
+    tally = Tally()
+    for draw in range(draws):
+        for batch in batches:
+            per_ion, terms, _ = forward(model, batch, VALIDATION_SEED, draw)
+            tally.add(per_ion, terms, batch)
+    model.train(was_training)
+    return tally.report()
