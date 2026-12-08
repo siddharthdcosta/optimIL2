@@ -81,3 +81,22 @@ class Batch(_Slots):
 
     def __len__(self) -> int:
         return len(self.size)
+
+
+@dataclass
+class State(_Slots):
+    """Partly revealed ions, as the network sees them.
+
+    Hidden atoms hold the MASK symbol (index num_atom_classes) and hidden
+    bonds the bond MASK symbol (index num_bond_classes). `time` is each
+    ion's clock: the share of its labels revealed in expectation, 0 for
+    fully hidden and 1 for complete. The network reads it only when
+    Config.clock_inputs is on.
+    """
+
+    atoms: Tensor
+    bonds: Tensor
+    size: Tensor
+    sign: Tensor
+    partner: Tensor
+    time: Tensor
