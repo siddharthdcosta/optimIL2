@@ -151,3 +151,41 @@ class LoneIons:
         rows = rows.to(self.ions.sign.device)
         atoms, bonds, size, sign = self.ions.gather(rows)
         return Batch(atoms, bonds, size, sign, torch.full_like(rows, -1), 2 * rows + self.key_offset)
+
+
+class Salts:
+    """Ion pairs as a training source: two rows of a table of distinct ions per salt."""
+
+    def __init__(self, ions: Ions, cation: Tensor, anion: Tensor):
+        self.ions = ions
+        self.cation = cation.to(ions.sign.device)  # (P,) row of each salt's cation in `ions`
+        self.anion = anion.to(ions.sign.device)
+
+    def __len__(self) -> int:
+        return len(self.cation)
+
+    @property
+    def sizes(self) -> Tensor:
+        """Size of the larger ion of each salt, which sets the width of a batch that holds it."""
+        return torch.maximum(self.ions.size[self.cation], self.ions.size[self.anion])
+
+    def to(self, device: str | torch.device) -> "Salts":
+        return Salts(self.ions.to(device), self.cation, self.anion)
+
+    def take(self, rows: Tensor) -> "Salts":
+        """The salts at `rows`, over the same table of ions."""
+        rows = rows.to(self.cation.device)
+        return Salts(self.ions, self.cation[rows], self.anion[rows])
+
+    def batch(self, rows: Tensor) -> Batch:
+        """Salts `rows` as 2 x len(rows) ions: the cation of salt b at row 2b, its anion at row 2b + 1."""
+        rows = rows.to(self.cation.device)
+        ions = torch.stack([self.cation[rows], self.anion[rows]], 1).flatten()
+        atoms, bonds, size, sign = self.ions.gather(ions)
+        index = torch.arange(len(ions), device=ions.device)
+        return Batch(atoms, bonds, size, sign, index ^ 1, 2 * rows.repeat_interleave(2) + (index & 1))
+
+    def lone(self, key_offset: int = 1 << 40) -> LoneIons:
+        """The distinct ions of these salts as a source of lone ions, each ion once however many salts hold it."""
+        rows = torch.unique(torch.cat([self.cation, self.anion]))
+        return LoneIons(self.ions.take(rows), key_offset)
