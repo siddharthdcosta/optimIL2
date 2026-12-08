@@ -78,3 +78,46 @@ def fit_member(member: torch.nn.Module, inputs: Tensor, target: Tensor, settings
             loss.backward()
             optim.step()
         schedule.step()
+
+
+def train(
+    out: Path, pairs: Path = IL_PAIRS, il: Path = IL_GRAPHS_DIR, device: str = "cpu", **settings
+) -> dict:
+    """Train the scorer and leave model.pt and result.json in `out`. Returns the held-out errors.
+
+    `pairs` is the catalogue table with the melting reports; `il` is the IL
+    graph build, read only for which cations are held out. `settings`
+    override DEFAULTS.
+    """
+    settings = {**DEFAULTS, **settings}
+    salts = melting_salts(pairs)
+    held_cations = {row["cation"] for row in read_table(il) if row["split"] == "val"}
+    is_val = torch.tensor([cation in held_cations for cation, _, _ in salts])
+    features = describe_salts([(cation, anion) for cation, anion, _ in salts]).to(device)
+    kelvin = torch.tensor([value for _, _, value in salts], device=device)
+    train_x, train_y, val_x, val_y = features[~is_val], kelvin[~is_val], features[is_val], kelvin[is_val]
+
+    torch.manual_seed(settings["seed"])
+    model = MeltingPredictor(settings["members"], settings["hidden"], settings["dropout"]).to(device)
+    model.standardise(train_x, train_y)
+    inputs, target = model.scaled(train_x), (train_y - model.target_mean) / model.target_scale
+    for index, member in enumerate(model.members):
+        fit_member(member, inputs, target, settings, settings["seed"] * 1_000 + index)
+
+    mean, spread = model.predict(val_x)
+    each = model.eval()(val_x).detach()
+    members = [errors(each[:, index], val_y)["mae"] for index in range(each.shape[1])]
+    result = {
+        "salts": {"train": int((~is_val).sum()), "val": int(is_val.sum())},
+        "val": errors(mean, val_y),
+        "val_training_median": errors(train_y.median().expand_as(val_y), val_y),
+        "val_best_member_mae": min(members),
+        "val_worst_member_mae": max(members),
+        "train": errors(model.predict(train_x)[0], train_y),
+        "spread_error_correlation": float(torch.corrcoef(torch.stack([spread, (mean - val_y).abs()]))[0, 1]),
+        "settings": settings,
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    torch.save({"weights": model.state_dict(), "settings": settings}, out / "model.pt")
+    (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
