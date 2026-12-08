@@ -121,3 +121,12 @@ def train(
     torch.save({"weights": model.state_dict(), "settings": settings}, out / "model.pt")
     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
+
+
+def load(folder: Path, device: str = "cpu") -> MeltingPredictor:
+    """The trained scorer of a checkpoint folder."""
+    payload = torch.load(folder / "model.pt", map_location=device)
+    settings = payload["settings"]
+    model = MeltingPredictor(settings["members"], settings["hidden"], settings["dropout"]).to(device)
+    model.load_state_dict(payload["weights"])
+    return model.eval()
