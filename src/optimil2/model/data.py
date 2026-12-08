@@ -231,3 +231,9 @@ def epoch(sizes: Tensor, batch_size: int, seed: int, number: int, bucket: int = 
         batches += list(chunk.split(batch_size))
     for index in torch.randperm(len(batches), generator=generator).tolist():
         yield batches[index]
+
+
+def load_ions(folder: Path, split: str) -> tuple[Ions, Vocab]:
+    """One split of a single-ion build (data/build/pubchem/<level>/) and its class numbering."""
+    tensors = torch.load(folder / f"{split}.pt")
+    return Ions(tensors["x"], tensors["e"], tensors["sign"]), Vocab.load(folder / "vocab.json")
