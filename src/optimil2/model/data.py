@@ -100,3 +100,34 @@ class State(_Slots):
     sign: Tensor
     partner: Tensor
     time: Tensor
+
+
+@dataclass
+class Ions:
+    """A table of ions, one row each, at a common width W."""
+
+    atoms: Tensor  # (M, W) uint8
+    bonds: Tensor  # (M, W, W) uint8
+    sign: Tensor  # (M,) int8
+    smiles: list[str] | None = None
+
+    def __post_init__(self) -> None:
+        self.size = (self.atoms != PAD).sum(1)
+
+    def __len__(self) -> int:
+        return len(self.sign)
+
+    def to(self, device: str | torch.device) -> "Ions":
+        return Ions(self.atoms.to(device), self.bonds.to(device), self.sign.to(device), self.smiles)
+
+    def take(self, rows: Tensor) -> "Ions":
+        """The ions at `rows`, cut to the width of the largest of them."""
+        width = int(self.size[rows].max())
+        smiles = None if self.smiles is None else [self.smiles[i] for i in rows.tolist()]
+        return Ions(self.atoms[rows, :width], self.bonds[rows, :width, :width], self.sign[rows], smiles)
+
+    def gather(self, rows: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        """(atoms, bonds, size, sign) of `rows` as int64 tensors for a batch, cut to its largest ion."""
+        size = self.size[rows]
+        width = int(size.max())
+        return self.atoms[rows, :width].long(), self.bonds[rows, :width, :width].long(), size, self.sign[rows].long()
