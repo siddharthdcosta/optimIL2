@@ -143,3 +143,8 @@ def load_config(folder: Path) -> Config:
     saved = json.loads((folder / "config.json").read_text())
     known = {f.name for f in fields(Config)}
     return Config(**{name: value for name, value in saved.items() if name in known})
+
+
+def load_checkpoint(folder: Path, device: str | torch.device = "cpu") -> tuple[Config, dict]:
+    """(config, payload) of a checkpoint folder. payload["weights"] is the model's state dict."""
+    return load_config(folder), torch.load(folder / "model.pt", map_location=device, weights_only=False)
