@@ -55,6 +55,13 @@ from optimil2.model.train import Tally, fit, fixed_batches, forward, partner_inf
 SMALL = {"layers": 2, "heads": 2, "width": 64, "pair_width": 16, "amp": False}  # fast on a CPU, every code path
 
 
+def wake(model: IonPairFlow, seed: int = 0) -> IonPairFlow:
+    """Give every ion-head parameter a value away from zero, so adapters and exchange act at full strength."""
+    generator = torch.Generator().manual_seed(seed)
+    for name, parameter in model.heads.named_parameters():
+        scale = 1.0 if name.endswith("gate") else 0.3
+        parameter.data = (torch.randn(parameter.shape, generator=generator) * scale).to(parameter.device)
+    return model
 
 
 if __name__ == "__main__":
