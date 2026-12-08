@@ -321,5 +321,56 @@ def check_round_trip(context: dict) -> dict:
     return checked
 
 
+def check_charge(context: dict) -> dict:
+    """8. The charge constraint allows every real ion, forbids nothing reachable, and never double-spends."""
+    device, config, salts = context["device"], context["config"], context["salts"]
+    table = reachable_charges(config)
+    centre = (table.shape[1] - 1) // 2
+    labels = config.vocab().atom_labels()
+    assert table[1, centre + 1] and table[1, centre - 1] and table[2, centre], "single charges must be reachable"
+    assert not table[1, centre + 2] or any(charge == 2 for charge in config.atom_charges)
+
+    # Real ions, drawn slot by slot with the constraint on and a network that is sure of the truth.
+    ions = salts.ions
+    truth = torch.nn.functional.one_hot(ions.atoms.long(), config.num_atom_classes).float()
+    partner = torch.full((len(ions),), -1, device=device)
+    time = torch.zeros(len(ions), device=device)
+    clean = State(ions.atoms.long(), ions.bonds.long(), ions.size, ions.sign.long(), partner, time)
+    hidden = hide(clean, torch.ones(len(ions), dtype=torch.bool, device=device), config)
+    drawn = draw_atoms(truth, hidden.mask, hidden, config, None, table)
+    wrong = (drawn != ions.atoms.long()).any(1)
+    assert not bool(wrong.any()), f"the constraint forbids real ions, e.g. {ions.smiles[int(wrong.nonzero()[0])]}"
+    present = {
+        name: int(sum(name in labels[i] for i in ions.atoms.unique().tolist()))
+        for name in ("B-", "P-", "S", "Cl-", "Br-", "I-")
+    }
+    assert all(present.values()), f"the data should hold B-, P-, S and the halides, found {present}"
+    single = int((ions.size == 1).sum())
+
+    # A network with no opinion, every atom revealed in the same step: the worst case for spending twice.
+    count = 4000
+    generator = torch.Generator().manual_seed(0)
+    sizes = torch.randint(1, 31, (count,), generator=generator).to(device)
+    sign = (1 - 2 * torch.randint(0, 2, (count,), generator=generator)).to(device)
+    start = blank(sizes, sign, torch.full((count,), -1, device=device))
+    model = Fixed(config, torch.zeros(config.num_atom_classes), torch.zeros(config.num_bond_classes))
+    charges = torch.tensor(config.atom_charges, device=device)
+    right = {}
+    for constrain in (True, False):
+        for steps in (1, 16):
+            seed = torch.Generator(device=device).manual_seed(steps)
+            atoms, _ = sample(model, start, steps=steps, constrain=constrain, generator=seed)
+            right[constrain, steps] = float((charges[atoms].sum(1) == sign).float().mean())
+    assert right[True, 1] == 1.0 and right[True, 16] == 1.0, f"charge was wrong under the constraint: {right}"
+    assert right[False, 1] < 0.5, "the unconstrained control should get most charges wrong"
+    return {
+        "real_ions_reproduced": len(ions),
+        "monatomic_ions_among_them": single,
+        "right_charge_constrained_1_step": right[True, 1],
+        "right_charge_constrained_16_steps": right[True, 16],
+        "right_charge_unconstrained_1_step": round(right[False, 1], 3),
+    }
+
+
 if __name__ == "__main__":
     main()
