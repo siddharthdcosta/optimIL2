@@ -120,6 +120,24 @@ class Vocab:
         bonds = [entry["label"] for entry in data["bond_classes"][1:]]
         return cls(atoms, bonds, data["n_max"])
 
+    def with_n_max(self, n_max: int) -> "Vocab":
+        """The same class numbering with a different number of atom slots.
+
+        Single ions and ion pairs need different n_max but must agree on the
+        numbering, or weights pretrained on one do not transfer to the other.
+        """
+        return Vocab(list(self.atoms[1:]), list(self.bonds[1:]), n_max)
+
+    def covers(self, other: "Vocab") -> bool:
+        """True if every class of `other` has the SAME index here.
+
+        The test for whether a model trained against this vocabulary can be
+        fine-tuned against `other` without renumbering its embeddings.
+        """
+        return all(self._atom_index.get(atom) == i for i, atom in enumerate(other.atoms) if atom is not None) and all(
+            self._bond_index.get(name) == i for i, name in enumerate(other.bonds)
+        )
+
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(self.to_json(), indent=2) + "\n")
 
@@ -140,6 +158,33 @@ class IL:
     cation: str
     anion: str
     mol: Chem.Mol  # Kekule bonds; cation atoms first, then anion atoms
+
+    @property
+    def num_atoms(self) -> int:
+        return self.mol.GetNumAtoms()
+
+    def atom_classes(self) -> list[AtomClass]:
+        return [_atom_class(atom) for atom in self.mol.GetAtoms()]
+
+    def bond_names(self) -> list[str]:
+        return [_BOND_NAMES[bond.GetBondType()] for bond in self.mol.GetBonds()]
+
+
+@dataclass(frozen=True)
+class Ion:
+    """One ion on its own, cleaned and ready to encode.
+
+    The pretraining set is single ions, not pairs, so it cannot go through
+    `IL`, which requires exactly one +1 and one -1 component. An `Ion` has
+    the same interface as an `IL` (`num_atoms`, `atom_classes`, `bond_names`,
+    `mol`), so `encode` takes either: a single ion is just a graph whose
+    second component is absent, which is also how the pairing stage of the
+    planned model sees it (docs/ionic_liquid_research_plan.md).
+    """
+
+    smiles: str  # canonical, without stereo or isotope labels
+    sign: int  # +1 or -1
+    mol: Chem.Mol  # Kekule bonds, RDKit's canonical atom order
 
     @property
     def num_atoms(self) -> int:
@@ -223,8 +268,39 @@ def read_il(smiles: str) -> IL:
     return il_from_mol(mol)
 
 
-def encode(il: IL, vocab: Vocab) -> tuple[np.ndarray, np.ndarray]:
-    """Return (x, e) for an IL, padded to vocab.n_max.
+def ion_from_mol(mol: Chem.Mol) -> Ion:
+    """Build an Ion from a sanitized molecule that has no stereo, isotopes or explicit H atoms.
+
+    Raises Rejected("radical"), Rejected("not_one_species") for anything with
+    more than one component, or Rejected("not_singly_charged").
+    """
+    if any(atom.GetNumRadicalElectrons() for atom in mol.GetAtoms()):
+        raise Rejected("radical")
+    if len(Chem.GetMolFrags(mol)) != 1:
+        raise Rejected("not_one_species")
+    sign = Chem.GetFormalCharge(mol)
+    if sign not in (1, -1):
+        raise Rejected("not_singly_charged")
+    ion = _canonical_order(mol)
+    kekule = Chem.Mol(ion)
+    Chem.Kekulize(kekule, clearAromaticFlags=True)
+    return Ion(Chem.MolToSmiles(ion), sign, kekule)
+
+
+def read_ion(smiles: str) -> Ion:
+    """Parse a single-ion SMILES, dropping stereo and isotope labels.
+
+    Raises Rejected with reason "unparsable", "radical", "not_one_species" or
+    "not_singly_charged".
+    """
+    mol = read_mol(smiles)
+    if mol is None:
+        raise Rejected("unparsable")
+    return ion_from_mol(mol)
+
+
+def encode(il: "IL | Ion", vocab: Vocab) -> tuple[np.ndarray, np.ndarray]:
+    """Return (x, e) for an IL or a single ion, padded to vocab.n_max.
 
     Raises ValueError if the IL has more than n_max atoms and KeyError if it
     has an atom or bond class that is not in the vocabulary.
@@ -287,6 +363,17 @@ def decode_il(x, e, vocab: Vocab) -> IL | None:
         return None
     try:
         return il_from_mol(mol)
+    except Rejected:
+        return None
+
+
+def decode_ion(x, e, vocab: Vocab) -> Ion | None:
+    """Decode (x, e) into a single ion, or None if it is not one singly charged species."""
+    mol = decode(x, e, vocab)
+    if mol is None:
+        return None
+    try:
+        return ion_from_mol(mol)
     except Rejected:
         return None
 
