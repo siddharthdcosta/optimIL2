@@ -250,5 +250,50 @@ def check_bookkeeping(context: dict) -> dict:
     }
 
 
+def check_reveal(context: dict) -> dict:
+    """6. The reveal probabilities are right, and 64 small steps give the same labels as one step."""
+    device, config = context["device"], context["config"]
+    one_sixth = float(reveal_probability(0.40, 0.10))
+    assert abs(one_sixth - 1 / 6) < 1e-12 and abs(one_sixth * 0.90 - 0.15) < 1e-12
+    left = {}
+    for steps in (32, 64, 128):
+        hidden, stay = 1.0, []
+        for step in range(steps):
+            hidden *= 1 - float(reveal_probability(step / steps, 1 / steps))
+            stay.append(hidden)
+        gap = max(abs(value - (1 - (step + 1) / steps)) for step, value in enumerate(stay))
+        assert gap < 1e-9, f"{steps} steps: the share still hidden is off the straight line by {gap}"
+        left[steps] = gap
+
+    generator = torch.Generator().manual_seed(0)
+    atom_logits = torch.randn(config.num_atom_classes, generator=generator)
+    bond_logits = torch.randn(config.num_bond_classes, generator=generator)
+    model = Fixed(config, atom_logits, bond_logits)
+    want_atoms, want_bonds = atom_logits[1:].softmax(0), bond_logits.softmax(0)
+    count, size = 3000, 12
+    start = blank(
+        torch.full((count,), size, device=device),
+        torch.ones(count, dtype=torch.long, device=device),
+        torch.full((count,), -1, device=device),
+    )
+    gaps = {}
+    for steps in (1, 64):
+        atoms, bonds = sample(model, start, steps=steps, generator=torch.Generator(device=device).manual_seed(steps))
+        assert not bool((atoms == config.num_atom_classes).any() | (bonds == config.num_bond_classes).any())
+        assert bool((bonds == bonds.transpose(1, 2)).all()), "bonds are not mirrored"
+        got_atoms = torch.bincount(atoms.flatten(), minlength=config.num_atom_classes)[1:].cpu() / atoms.numel()
+        upper = torch.ones(size, size, dtype=torch.bool).triu(1)
+        got_bonds = torch.bincount(bonds[:, upper].flatten(), minlength=config.num_bond_classes).cpu()
+        got_bonds = got_bonds / got_bonds.sum()
+        gaps[steps] = max(float((got_atoms - want_atoms).abs().max()), float((got_bonds - want_bonds).abs().max()))
+        assert gaps[steps] < 0.01, f"{steps} steps: label frequencies are {gaps[steps]} from the prediction"
+    return {
+        "reveal_probability_0.40_to_0.50": one_sixth,
+        "times_0.90_belief": one_sixth * 0.90,
+        "largest_frequency_gap_one_step": gaps[1],
+        "largest_frequency_gap_64_steps": gaps[64],
+    }
+
+
 if __name__ == "__main__":
     main()
