@@ -195,3 +195,6 @@ stages, then minimal eval entry points.
 - **Style:** follow `CLAUDE.md`; docstrings explain decisions, not just
   mechanics; lines ≤ ~110 chars; label numbers measured / reported / estimate
   in any documentation written.
+
+From human (make sure to follow these instructions):
+ - Do not use any existing code that's currently in the model primitive; just follow the structure and build things out from scrathc in the model folder. at the same level where flow.py is, if there are any other files needed, implement there (try to limit to 1-2). You have a gpu access, when everything is downloaded, make sure you smoke test. purge any files (like the old model primitive) etc that exist after building out everything; this is a new build. we want things cleanly written, and not extremely cluttered. thoroughly make sure everything is working; and once it's all doing so, run tests to see the loss decreasing and write all results as they come immediately to a new file in docs (call it hwat you want) and commit and push. we want to be able to see how this architecture is performing and its potential, etc, and of course that everything is working fine. amke sure that the stuff you're writing in src is just functionality, and the scripts are what's used toa cutally bring everything together, so mirror structure in scripts.
