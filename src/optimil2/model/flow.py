@@ -187,3 +187,9 @@ def score(logits: tuple[Tensor, Tensor], batch: Batch, state: State, config: Con
         hidden_bond.sum((1, 2)),
         torch.stack([count.sum((1, 2)) for count in counts], 1),
     )
+
+
+def objective(terms: Terms, batch: Batch, config: Config) -> Tensor:
+    """(M,) the training loss of each ion: atom term per atom plus weighted bond term per atom pair."""
+    pairs = (batch.size * (batch.size - 1) // 2).clamp(min=1)
+    return terms.atom / batch.size + config.edge_loss_weight * terms.bond / pairs
