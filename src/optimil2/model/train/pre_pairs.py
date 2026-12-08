@@ -29,3 +29,10 @@ from optimil2.paths import PROCESS_PUBCHEM
 DEFAULTS = {"lr": 3e-5, "steps": 10_000, "batch_size": 256, "eval_every": 500, "ion_heads": True}
 
 
+def split_by_cation(salts: Salts, val_fraction: float, seed: int) -> tuple[Salts, Salts]:
+    """(training salts, validation salts) with `val_fraction` of the distinct cations held out, and their salts."""
+    cations = torch.unique(salts.cation)
+    generator = torch.Generator().manual_seed(seed)
+    held = cations[torch.randperm(len(cations), generator=generator)[: int(len(cations) * val_fraction)].to(cations.device)]
+    is_val = torch.isin(salts.cation, held)
+    return salts.take((~is_val).nonzero()[:, 0]), salts.take(is_val.nonzero()[:, 0])
