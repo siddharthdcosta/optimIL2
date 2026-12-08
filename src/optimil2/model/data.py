@@ -66,3 +66,18 @@ class _Slots:
         mask = self.mask
         upper = torch.ones(mask.shape[1], mask.shape[1], dtype=torch.bool, device=mask.device).triu(1)
         return mask[:, :, None] & mask[:, None, :] & upper
+
+
+@dataclass
+class Batch(_Slots):
+    """Clean ions. `key` names each ion for keyed randomness: 2 x example, plus 1 for the anion of a salt."""
+
+    atoms: Tensor
+    bonds: Tensor
+    size: Tensor
+    sign: Tensor
+    partner: Tensor
+    key: Tensor
+
+    def __len__(self) -> int:
+        return len(self.size)
