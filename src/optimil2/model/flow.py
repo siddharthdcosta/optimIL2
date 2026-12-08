@@ -100,3 +100,10 @@ class IonPairFlow(nn.Module):
             weights = {name: value for name, value in weights.items() if not name.startswith("heads.")}
         model.load(weights)
         return model
+
+
+def _mix(x: Tensor) -> Tensor:
+    """The splitmix64 finaliser on int64 tensors: every input bit reaches every output bit."""
+    x = (x ^ ((x >> 30) & 0x3FFFFFFFF)) * -4658895280553007687  # 0xBF58476D1CE4E5B9 as a signed integer
+    x = (x ^ ((x >> 27) & 0x1FFFFFFFFF)) * -7723592293110705685  # 0x94D049BB133111EB
+    return x ^ ((x >> 31) & 0x1FFFFFFFF)
