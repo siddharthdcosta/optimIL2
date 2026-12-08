@@ -165,3 +165,9 @@ def add_flags(parser: argparse.ArgumentParser) -> None:
             group.add_argument(flag, action=argparse.BooleanOptionalAction, default=None)
         else:
             group.add_argument(flag, type=type(setting.default), default=None, metavar=str(setting.default))
+
+
+def flag_settings(args: argparse.Namespace) -> dict:
+    """The Config settings that were given on the command line, and only those."""
+    names = [setting.name for setting in fields(Config) if setting.name not in VOCABULARY]
+    return {name: getattr(args, name) for name in names if getattr(args, name, None) is not None}
