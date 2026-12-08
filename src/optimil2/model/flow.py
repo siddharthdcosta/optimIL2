@@ -220,3 +220,47 @@ def reachable_charges(config: Config) -> Tensor:
                 shifted[charge:] = False
             table[atoms] |= shifted
     return table
+
+
+def draw_atoms(
+    probabilities: Tensor,
+    reveal: Tensor,
+    state: State,
+    config: Config,
+    generator: torch.Generator | None,
+    table: Tensor | None,
+) -> Tensor:
+    """Draw a class for every atom marked in `reveal` (M, N); returns the atoms of `state` with those filled in.
+
+    With a `table` from `reachable_charges` the charge constraint is on:
+    the atoms of an ion are then drawn one after another, each restricted to
+    classes that leave the ion's target charge reachable by the atoms still
+    hidden, so that two atoms revealed in the same step cannot both spend
+    the same charge.
+    """
+    atoms = state.atoms.clone()
+    if table is None:
+        if reveal.any():
+            atoms[reveal] = torch.multinomial(probabilities[reveal], 1, generator=generator)[:, 0]
+        return atoms
+    charges = torch.tensor(config.atom_charges, device=atoms.device)
+    padded = torch.cat([charges, charges.new_zeros(1)])  # MASK carries no charge
+    hidden = ((atoms == config.num_atom_classes) & state.mask).sum(1)
+    budget = state.sign - (padded[atoms] * state.mask).sum(1)
+    table = table.to(atoms.device)
+    for slot in reveal.any(0).nonzero()[:, 0].tolist():
+        rows = reveal[:, slot].nonzero()[:, 0]
+        left = budget[rows, None] - charges[None, :] + CHARGE_RANGE  # (rows, classes): column of the table
+        inside = (left >= 0) & (left <= 2 * CHARGE_RANGE)
+        allowed = table[(hidden[rows, None] - 1).expand_as(left), left.clamp(0, 2 * CHARGE_RANGE)] & inside
+        allowed[:, PAD] = False
+        weights = probabilities[rows, slot] * allowed
+        dead = weights.sum(1) <= 0  # the network gives no weight to any allowed class: fall back to them all
+        weights[dead] = allowed[dead].float()
+        dead = weights.sum(1) <= 0  # no class is allowed at all: the state was infeasible, draw unconstrained
+        weights[dead] = probabilities[rows[dead], slot]
+        choice = torch.multinomial(weights, 1, generator=generator)[:, 0]
+        atoms[rows, slot] = choice
+        budget[rows] -= charges[choice]
+        hidden[rows] -= 1
+    return atoms
