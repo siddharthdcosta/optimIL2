@@ -250,3 +250,76 @@ def fit(
                 break
         number += 1
     return {**line, "best_val_loss": best, "trained_parameters": trained}
+
+
+@torch.no_grad()
+def partner_information(model: IonPairFlow, salts: Salts, levels: int = 8, batch_size: int = 256) -> dict:
+    """How much an ion's true partner helps predict it, in nats per ion, for each sign.
+
+    One ion of each salt is the target. Its labels are hidden at `levels`
+    evenly spaced times and it is scored three ways under identical masks:
+
+        true       its partner fully revealed
+        shuffled   another salt's ion of the partner's sign, fully revealed
+        hidden     its partner fully hidden: size known, nothing else
+
+    The number reported per condition is the bound on the ion's negative
+    log-likelihood: hidden-label cross-entropy divided by (1 - time), which
+    counts every label once, averaged over the levels and then over salts.
+    `shuffled - true` is what the identity of the partner is worth, `hidden
+    - true` what seeing any content of it is worth. Salts whose shuffled
+    partner is the same ion as the true one are left out. The standard
+    errors treat salts with the same target ion as one cluster, because the
+    real ILs reuse a few anions in hundreds of salts.
+    """
+    config = model.config
+    was_training = model.training
+    model.eval()
+    count = len(salts)
+    device = salts.cation.device
+    shift = torch.randperm(count, generator=torch.Generator().manual_seed(VALIDATION_SEED)).to(device)
+    out: dict = {}
+    for side, name in enumerate(("cation", "anion")):
+        if side == 0:
+            swapped = Salts(salts.ions, salts.cation, salts.anion[shift])
+            usable, target = salts.anion != salts.anion[shift], salts.cation
+        else:
+            swapped = Salts(salts.ions, salts.cation[shift], salts.anion)
+            usable, target = salts.cation != salts.cation[shift], salts.anion
+        nats = torch.zeros(3, count, dtype=torch.float64, device=device)
+        for rows in torch.arange(count, device=device).split(batch_size):
+            true, other = salts.batch(rows), swapped.batch(rows)
+            mine = (torch.arange(len(true), device=device) & 1) == side
+            for level in range(levels):
+                share = (level + 0.5) / levels
+                time = torch.where(mine, share, 1.0)
+                state = corrupt(true, time, config, VALIDATION_SEED, level)
+                states = (state, corrupt(other, time, config, VALIDATION_SEED, level), hide(state, ~mine, config))
+                for which, (batch, shown) in enumerate(zip((true, other, true), states)):
+                    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=config.amp and device.type == "cuda"):
+                        logits = model(shown)
+                    terms = score(logits, batch, shown, config)
+                    nats[which, rows] += ((terms.atom + terms.bond)[mine] / (1 - share) / levels).double()
+        nats, target = nats[:, usable], target[usable]
+
+        def mean_and_error(values: Tensor) -> tuple[float, float]:
+            """Mean over salts and its standard error with salts clustered by target ion."""
+            centred = values - values.mean()
+            clusters = torch.zeros(len(salts.ions), dtype=torch.float64, device=device).index_add_(0, target, centred)
+            return float(values.mean()), float(clusters.square().sum().sqrt() / max(len(values), 1))
+
+        gain, gain_error = mean_and_error(nats[1] - nats[0])
+        content, content_error = mean_and_error(nats[2] - nats[0])
+        out[name] = {
+            "salts": int(usable.sum()),
+            "distinct_targets": int(torch.unique(target).numel()),
+            "true": float(nats[0].mean()),
+            "shuffled": float(nats[1].mean()),
+            "hidden": float(nats[2].mean()),
+            "shuffled_minus_true": gain,
+            "shuffled_minus_true_se": gain_error,
+            "hidden_minus_true": content,
+            "hidden_minus_true_se": content_error,
+        }
+    model.train(was_training)
+    return out
