@@ -46,8 +46,8 @@ from collections import Counter
 from rdkit import Chem, DataStructs, RDLogger
 from rdkit.Chem import rdFingerprintGenerator, rdMolDescriptors
 
-from optimil2.data.processing.il_molecules import load_molecules
-from optimil2.data.processing.ions import OTHER, PROTONATED, anion_class, cation_class
+from optimil2.data.build.il_molecules import load_molecules
+from optimil2.data.ions import OTHER, PROTONATED, anion_class, cation_class
 from optimil2.paths import DATA
 
 TABLES = DATA / "investigate" / "pubchem_extract"

@@ -1,7 +1,7 @@
 """Clone the external code repos this project depends on into repos/.
 
 Only code is downloaded. Each clone is shallow (latest commit only), and
-large data and model-weight files are left out, so the three repos take a
+large data and model-weight files are left out, so the reference checkout takes a
 few MB instead of a few hundred.
 
 Usage:
@@ -30,17 +30,6 @@ REPOS_TO_CLONE = [
         name="FlowMol",
         url="https://github.com/Dunni3/FlowMol.git",
         exclude=("/examples/*.ipynb", "/images/"),
-    ),
-    # The ILGen datasets (database/) are fetched by scripts/data/, not here.
-    Repo(
-        name="ILGen-overall",
-        url="https://github.com/fate1997/ILGen-overall.git",
-        exclude=("/database/", "*.pt", "*.png"),
-    ),
-    Repo(
-        name="ILGen-ion",
-        url="https://github.com/fate1997/ILGen-ion.git",
-        exclude=("/database/", "*.pt", "*.png"),
     ),
 ]
 

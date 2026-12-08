@@ -44,8 +44,8 @@ from collections import Counter
 
 from rdkit import Chem, RDLogger
 
-from optimil2.data.processing.il_molecules import load_molecules
-from optimil2.data.processing.ions import OTHER, PROTONATED
+from optimil2.data.build.il_molecules import load_molecules
+from optimil2.data.ions import OTHER, PROTONATED
 from optimil2.paths import DATA
 
 TABLES = DATA / "investigate" / "pubchem_extract"

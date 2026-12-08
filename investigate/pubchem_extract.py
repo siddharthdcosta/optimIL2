@@ -1,6 +1,6 @@
 """What would our own extraction from PubChem give that the ILGen pool does not?
 
-Question: the pretraining pool (data/processed/pubchem_ions/) is the ILGen
+Question: the pretraining pool (data/process/ilgen_pubchem_ions/) is the ILGen
 authors' extraction of PubChem: single ions only, nine elements, at most 38
 heavy atoms. If we read PubChem ourselves, how much more is there?
 
@@ -40,9 +40,9 @@ from collections import Counter
 from rdkit import Chem, RDLogger
 from rdkit.Chem import rdMolDescriptors
 
-from optimil2.data.processing.il_molecules import load_molecules
-from optimil2.data.processing.ions import OTHER, PROTONATED, anion_class, cation_class, text_charge
-from optimil2.data.processing.molgraph import read_mol
+from optimil2.data.build.il_molecules import load_molecules
+from optimil2.data.ions import OTHER, PROTONATED, anion_class, cation_class, text_charge
+from optimil2.data.molgraph import read_mol
 from optimil2.data.raw.download import download_file
 from optimil2.paths import DATA
 

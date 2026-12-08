@@ -18,7 +18,7 @@ Usage:
     python investigate/il_graph_representation.py
 
 The decisions these answers led to are recorded in the docstrings of
-src/optimil2/data/processing/molgraph.py (graph format) and il_graphs.py
+src/optimil2/data/molgraph.py (graph format) and il_graphs.py
 (filters and split).
 """
 
@@ -27,7 +27,7 @@ from collections import Counter, defaultdict
 
 from rdkit import Chem, RDLogger
 
-from optimil2.data.raw.ilgen import ILGEN_DIR
+from optimil2.paths import IL_PAIRS
 
 N_MAX_CANDIDATES = (40, 48, 56, 60, 64, 72, 80)
 
@@ -96,7 +96,7 @@ def resonance_key(mol: Chem.Mol) -> str:
 
 def main() -> None:
     RDLogger.DisableLog("rdApp.*")
-    with open(ILGEN_DIR / "collected_ils.csv", newline="") as f:
+    with open(IL_PAIRS, newline="") as f:
         raw = [row["smiles"] for row in csv.DictReader(f)]
     mols = [Chem.MolFromSmiles(s) for s in raw]
     print(f"rows {len(raw):,}; unparsable {sum(m is None for m in mols)}")
