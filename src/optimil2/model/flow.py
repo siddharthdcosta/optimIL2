@@ -320,3 +320,75 @@ def most_certain(
     rank = certainty.argsort(1, descending=True).argsort(1)
     chosen = (rank < wanted[:, None]) & hidden
     return chosen[:, :width], chosen[:, width:].view(count, width, width)
+
+
+@torch.no_grad()
+def sample(
+    model: IonPairFlow,
+    start: Batch,
+    fixed: Tensor | None = None,
+    steps: int | None = None,
+    guidance: float = 1.0,
+    constrain: bool | None = None,
+    order: str = "together",
+    reveal: str = "random",
+    temperature: float = 1.0,
+    generator: torch.Generator | None = None,
+) -> tuple[Tensor, Tensor]:
+    """Complete every ion of `start` that is not `fixed`; returns (atoms (M, N), bonds (M, N, N)).
+
+    `start` gives the size, sign and partner of every ion (data.blank), and
+    the clean labels of the ions marked in `fixed` (M,), which are kept as
+    they are and condition their partners. `order` is "together" (both ions
+    of a salt advance at once), "cation_first" or "anion_first" (one ion is
+    finished before the other starts; twice the network evaluations).
+    `reveal` is "random" (every hidden label has the same chance each step,
+    the rule the flow is derived from) or "certain" (the same number of
+    labels, the most certain first; see `most_certain`). `temperature` below
+    1 sharpens the predictions that labels are drawn from.
+    """
+    if reveal not in ("random", "certain"):
+        raise ValueError(f"reveal must be 'random' or 'certain', got {reveal!r}")
+    config = model.config
+    steps = steps or config.sample_steps
+    constrain = config.charge_constraint if constrain is None else constrain
+    table = reachable_charges(config) if constrain else None
+    device = start.size.device
+    fixed = torch.zeros(len(start), dtype=torch.bool, device=device) if fixed is None else fixed
+    begin = torch.zeros(len(start), dtype=torch.long, device=device)
+    if order != "together":
+        late = (start.sign < 0) if order == "cation_first" else (start.sign > 0)
+        begin[late & (start.partner >= 0)] = steps
+    total = int(begin.max()) + steps
+
+    done = torch.where(fixed, 1.0, 0.0)
+    state = hide(State(start.atoms, start.bonds, start.size, start.sign, start.partner, done), ~fixed, config)
+    mask, pairs = start.mask, start.pairs
+    for step in range(total):
+        local = step - begin  # (M,) how far each ion's own clock has run
+        active = ~fixed & (local >= 0) & (local < steps)
+        time = (local.clamp(0, steps) / steps).masked_fill(fixed, 1.0)
+        state.time = time.float()
+        chance = reveal_probability(time, 1 / steps).masked_fill(local >= steps - 1, 1.0)  # the last step reveals all
+        chance = (chance * active).float()
+        atom_probabilities, bond_probabilities = predict(model, state, guidance, temperature)
+
+        hidden_atom = (state.atoms == config.num_atom_classes) & mask
+        hidden_bond = (state.bonds == config.num_bond_classes) & pairs
+        if reveal == "certain":
+            reveal_atom, reveal_bond = most_certain(
+                atom_probabilities, bond_probabilities, hidden_atom, hidden_bond, chance, generator
+            )
+        else:
+            draw = torch.rand(hidden_atom.shape, generator=generator, device=device)
+            reveal_atom = hidden_atom & (draw < chance[:, None])
+            draw = torch.rand(hidden_bond.shape, generator=generator, device=device)
+            reveal_bond = hidden_bond & (draw < chance[:, None, None])
+        atoms = draw_atoms(atom_probabilities, reveal_atom, state, config, generator, table)
+        bonds = state.bonds.clone()
+        if reveal_bond.any():
+            bonds[reveal_bond] = torch.multinomial(bond_probabilities[reveal_bond], 1, generator=generator)[:, 0]
+            lower = reveal_bond.transpose(1, 2)
+            bonds[lower] = bonds.transpose(1, 2)[lower]  # one draw per unordered pair, mirrored
+        state = State(atoms, bonds, state.size, state.sign, state.partner, state.time)
+    return state.atoms, state.bonds
