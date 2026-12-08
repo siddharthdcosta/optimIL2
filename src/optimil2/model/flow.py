@@ -264,3 +264,30 @@ def draw_atoms(
         budget[rows] -= charges[choice]
         hidden[rows] -= 1
     return atoms
+
+
+def predict(
+    model: IonPairFlow, state: State, guidance: float = 1.0, temperature: float = 1.0
+) -> tuple[Tensor, Tensor]:
+    """(atom probabilities, bond probabilities) of every label.
+
+    `guidance` other than 1 applies partner-contrast guidance. `temperature`
+    below 1 sharpens every prediction (p to the power 1 / temperature).
+    """
+    atom_logits, bond_logits = model(state)
+    atom_log, bond_log = atom_logits[..., 1:].log_softmax(-1), bond_logits.log_softmax(-1)
+    if guidance != 1.0 and model.heads is not None and bool((state.partner >= 0).any()):
+        # p_without for an ion is the prediction with its partner fully hidden: hide the cations to get it
+        # for the anions, hide the anions to get it for the cations.
+        anion = state.sign < 0
+        paired = state.partner >= 0
+        without_atom, without_bond = atom_log.clone(), bond_log.clone()
+        for partner_is_anion in (False, True):
+            atoms, bonds = model(hide(state, paired & (anion == partner_is_anion), model.config))
+            mine = paired & (anion != partner_is_anion)
+            without_atom[mine] = atoms[mine][..., 1:].log_softmax(-1)
+            without_bond[mine] = bonds[mine].log_softmax(-1)
+        atom_log = (1 - guidance) * without_atom + guidance * atom_log
+        bond_log = (1 - guidance) * without_bond + guidance * bond_log
+    atom_probabilities = F.pad((atom_log / temperature).softmax(-1), (1, 0))  # PAD keeps probability zero
+    return atom_probabilities, (bond_log / temperature).softmax(-1)
