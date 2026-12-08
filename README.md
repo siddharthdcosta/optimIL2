@@ -2,17 +2,15 @@
 
 ## Setup
 
-Use Python 3.12 on Linux or macOS, a JDK with the Java source launcher (11 or newer), curl and gzip. Install the package in your environment, then fetch the pinned OPSIN parser once. Processing runs offline.
+Use Python 3.12 on Linux or macOS, a JDK with the Java source launcher (11 or newer), curl and gzip. Setup installs the project into the active environment, creates its data folders and downloads the pinned OPSIN parser. Processing runs offline.
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -e .
-python scripts/setup/folders.py
-python scripts/setup/opsin.py
+python scripts/run/setup.py
 ```
 
-Set `OPTIMIL2_DATA` before running the scripts to select a data volume. The default is the top-level `data/`. The optional `scripts/setup/repos.py` fetches the FlowMol reference code.
+Set `OPTIMIL2_DATA` before running the scripts to select a data volume. The default is the top-level `data/`. Use `setup.py --with-flowmol` for the optional reference checkout, `--skip-install` for an existing environment, or `--skip-opsin` for PubChem-only extraction.
 
 ## Data
 
@@ -23,16 +21,10 @@ Set `OPTIMIL2_DATA` before running the scripts to select a data volume. The defa
 | Build | `src/optimil2/data/build/` | `build/IL/{graphs,strings}/` and `build/pubchem/<level>/` hold tensors, split assignments, vocabularies and build statistics. |
 
 ```bash
-python scripts/data/get_ions.py
-python scripts/data/get_ils.py
-python scripts/data/process_ils.py
-python scripts/data/filter_ions.py --strictness 0
-python scripts/data/build_graphs.py
-python scripts/data/build_ion_graphs.py --strictness 0
-python scripts/data/build_strings.py
+python scripts/run/build_data.py
 ```
 
-The two downloads can run concurrently. NIST saves each successful dataset request and resumes on rerun. The PubChem inventory is reused when its source checksum matches. Filtering uses the training IL reference and excludes held-out ion skeletons. Use the same IL split flags across filtering and building. `--ion-val-fraction` controls the separate PubChem pretraining split.
+The default builds the experimental IL catalogue, graph and SMILES datasets, PubChem ion inventories, filtered ions, observed pairs and ion graphs at levels 0 and 1. Use `--skip-download` to rebuild offline from complete local archives, or `--strictness 0` for the broad set alone. Sherlock runs the independent acquisition stages concurrently. NIST saves each successful dataset request and resumes on rerun. The PubChem inventory is reused when its source checksum matches. Filtering uses the training IL reference and excludes held-out ion skeletons. Use the same IL split flags across filtering and building. `--ion-val-fraction` controls the separate PubChem pretraining split.
 
 `process_ils.py --melting-below-k 373.15` also writes a low-melting view. All eligible pairs stay in `pairs.csv`, including salts observed only as mixture components. Pure and mixture measurements retain source links. The CEMP prediction workbook stays in raw storage. Review decisions live in version control. [Data schema, validation and coverage](docs/data.md)
 

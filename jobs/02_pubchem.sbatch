@@ -18,12 +18,4 @@
 
 source "${OPTIMIL2_REPO:-$SLURM_SUBMIT_DIR}/jobs/common.sh"
 
-df -h "$OPTIMIL2_DATA" | tail -1
-echo
-
-python "$REPO/scripts/data/get_ions.py"
-python "$REPO/scripts/data/filter_ions.py" --inventory-only --processes "${SLURM_CPUS_PER_TASK:-8}"
-
-echo
-du -sh "$OPTIMIL2_DATA"/raw/pubchem/* 2>/dev/null || true
-echo "finished       $(date -Is)"
+python "$REPO/scripts/run/build_data.py" --stage inventory

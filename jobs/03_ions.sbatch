@@ -21,23 +21,5 @@
 
 source "${OPTIMIL2_REPO:-$SLURM_SUBMIT_DIR}/jobs/common.sh"
 
-echo "=== 0  wiring check on a handful of ions ==="
 python "$REPO/scripts/data/smoke_test.py"
-echo
-
-for LEVEL in 0 1; do
-    echo "============================================================"
-    echo "=== strictness $LEVEL: filtering"
-    echo "============================================================"
-    python "$REPO/scripts/data/filter_ions.py" --strictness "$LEVEL" --processes "${SLURM_CPUS_PER_TASK:-8}"
-    echo
-    echo "============================================================"
-    echo "=== strictness $LEVEL: graphs"
-    echo "============================================================"
-    python "$REPO/scripts/data/build_ion_graphs.py" --strictness "$LEVEL" --processes "${SLURM_CPUS_PER_TASK:-8}"
-    echo
-done
-
-echo
-du -sh "$OPTIMIL2_DATA"/process/* 2>/dev/null || true
-echo "finished       $(date -Is)"
+python "$REPO/scripts/run/build_data.py" --stage ions

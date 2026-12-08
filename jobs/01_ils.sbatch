@@ -14,17 +14,4 @@
 
 source "${OPTIMIL2_REPO:-$SLURM_SUBMIT_DIR}/jobs/common.sh"
 
-echo "=== 1/3  NIST ILThermo ==="
-python "$REPO/scripts/data/get_ils.py" --delay 0.5
-python "$REPO/scripts/data/process_ils.py"
-
-echo
-echo "=== 2/3  IL pair graphs ==="
-python "$REPO/scripts/data/build_graphs.py"
-
-echo
-echo "=== 3/3  IL SMILES baseline ==="
-python "$REPO/scripts/data/build_strings.py"
-
-echo
-echo "finished       $(date -Is)"
+python "$REPO/scripts/run/build_data.py" --stage il

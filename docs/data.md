@@ -4,6 +4,8 @@
 
 The project acquires experimental components and property datasets from NIST ILThermo and the CEMP experimental exports. PubChem supplies a separate pretraining corpus. OPSIN 2.10.0 parses compound names locally. ILGen, Salty, ILThermoPy and online PubChem name searches are outside the production pipeline. The audit sections below retain the findings from comparing those sources. [Run instructions](../README.md#data)
 
+Run `python scripts/run/setup.py` once in the active environment and `python scripts/run/build_data.py` for the full build. The Sherlock jobs call the same stages and apply the final ion filters after the full IL catalogue and PubChem inventory are available.
+
 ### Files and join keys
 
 All paths in this table are relative to the data volume selected by `OPTIMIL2_DATA`. The tracked implementation is under `src/optimil2/data/`.
