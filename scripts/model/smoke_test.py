@@ -109,7 +109,7 @@ def check_overfit(context: dict) -> dict:
             fit(model, lambda number: iter([salts.batch(torch.arange(32))]), held, Path(folder), log=lambda text: None)
             model = IonPairFlow.from_checkpoint(Path(folder), device)  # also checks that a checkpoint reloads
         info = partner_information(model, salts, levels=8)
-        last = float(forward(model, held["val"][0], 0, 0)[0].mean())
+        last = float(forward(model, held["val"][0], 0, 0)[0].mean().detach())
         out[mode] = {
             "loss_before": round(first, 4),
             "loss_after": round(last, 4),
