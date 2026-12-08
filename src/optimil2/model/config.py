@@ -148,3 +148,20 @@ def load_config(folder: Path) -> Config:
 def load_checkpoint(folder: Path, device: str | torch.device = "cpu") -> tuple[Config, dict]:
     """(config, payload) of a checkpoint folder. payload["weights"] is the model's state dict."""
     return load_config(folder), torch.load(folder / "model.pt", map_location=device, weights_only=False)
+
+
+def add_flags(parser: argparse.ArgumentParser) -> None:
+    """Give `parser` one flag per Config setting: --exchange, --edge-loss-weight, --no-freeze-backbone, ...
+
+    No flag has a default here. A setting that is not given on the command
+    line keeps the value of the phase or of the checkpoint being continued.
+    """
+    group = parser.add_argument_group("model and training settings (default: the phase's or the checkpoint's)")
+    for setting in fields(Config):
+        if setting.name in VOCABULARY:
+            continue
+        flag = "--" + setting.name.replace("_", "-")
+        if isinstance(setting.default, bool):
+            group.add_argument(flag, action=argparse.BooleanOptionalAction, default=None)
+        else:
+            group.add_argument(flag, type=type(setting.default), default=None, metavar=str(setting.default))
