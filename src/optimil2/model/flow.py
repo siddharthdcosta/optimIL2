@@ -132,3 +132,16 @@ def draw_times(batch: Batch, config: Config, seed: int, draw: int) -> Tensor:
     on_anion = choice[:, 0] < config.snap_probability / 2
     mine = snapped & (on_anion == (batch.sign < 0))
     return torch.where(mine, (choice[:, 1] < 0.5).float(), time)
+
+
+def corrupt(batch: Batch, time: Tensor, config: Config, seed: int, draw: int) -> State:
+    """Hide each label of each ion independently, keeping it with probability `time` of its ion."""
+    slots = torch.arange(batch.atoms.shape[1], device=batch.key.device)
+    low, high = torch.minimum(slots[:, None], slots[None, :]), torch.maximum(slots[:, None], slots[None, :])
+    hide_atom = keyed_uniform(seed, batch.key, draw, ATOMS, slots) >= time[:, None]
+    hide_bond = keyed_uniform(seed, batch.key, draw, BONDS, low * 4096 + high) >= time[:, None, None]
+    mask = batch.mask
+    real = mask[:, :, None] & mask[:, None, :] & (slots[:, None] != slots[None, :])
+    atoms = batch.atoms.masked_fill(hide_atom & mask, config.num_atom_classes)
+    bonds = batch.bonds.masked_fill(hide_bond & real, config.num_bond_classes)
+    return State(atoms, bonds, batch.size, batch.sign, batch.partner, time)
