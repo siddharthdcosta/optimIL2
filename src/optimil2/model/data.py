@@ -298,3 +298,12 @@ def pubchem_salts(folder: Path, count: int, seed: int, non_halide_share: float =
     chosen = [other[i] for i in generator.choice(len(other), wanted_other, replace=False)]
     chosen += [halide[i] for i in generator.choice(len(halide), wanted_halide, replace=False)]
     return [chosen[i] for i in generator.permutation(len(chosen))]
+
+
+_vocab: Vocab | None = None
+
+
+def _start_encoder(vocab_json: dict) -> None:
+    global _vocab
+    RDLogger.DisableLog("rdApp.*")
+    _vocab = Vocab.from_json(vocab_json)
