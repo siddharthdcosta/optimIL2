@@ -36,3 +36,33 @@ def split_by_cation(salts: Salts, val_fraction: float, seed: int) -> tuple[Salts
     held = cations[torch.randperm(len(cations), generator=generator)[: int(len(cations) * val_fraction)].to(cations.device)]
     is_val = torch.isin(salts.cation, held)
     return salts.take((~is_val).nonzero()[:, 0]), salts.take(is_val.nonzero()[:, 0])
+
+
+def train(
+    out: Path,
+    start: Path,
+    data: Path = PROCESS_PUBCHEM / "broad",
+    device: str = "cuda",
+    pairs: int = 40_000,
+    val_fraction: float = 0.05,
+    **settings,
+) -> dict:
+    """Train ion heads on a subset of PubChem salts, starting from the checkpoint folder `start`.
+
+    `data` is a filtered PubChem folder (data/process/pubchem/<level>/) with
+    its pairs.csv.gz. `pairs` is the size of the subset before the split.
+    `settings` override Config fields.
+    """
+    model = IonPairFlow.from_checkpoint(start, device, **{**DEFAULTS, **settings})
+    config = model.config
+    torch.manual_seed(config.seed)
+    salts = encode_salts(pubchem_salts(data, pairs, config.seed), config.vocab())
+    training, held_out = (part.to(device) for part in split_by_cation(salts, val_fraction, config.seed))
+    validation = {"val": fixed_batches(held_out, config.batch_size)}
+
+    def batches(number: int):
+        for rows in epoch(training.sizes, config.batch_size, config.seed, number):
+            yield training.batch(rows)
+
+    recorded = {"size_prior": SizePrior.from_salts(training).joint, "data": str(data), "start": str(start)}
+    return fit(model, batches, validation, out, **recorded)
