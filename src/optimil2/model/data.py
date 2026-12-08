@@ -212,3 +212,22 @@ def join(first: Batch, second: Batch) -> Batch:
         torch.cat([first.partner, partner]),
         torch.cat([first.key, second.key]),
     )
+
+
+def epoch(sizes: Tensor, batch_size: int, seed: int, number: int, bucket: int = 32) -> Iterator[Tensor]:
+    """Rows for each batch of one pass over a source, grouping similar sizes.
+
+    The rows are shuffled, cut into chunks of `bucket` batches, sorted by
+    size inside each chunk and cut into batches, and the batches are then
+    shuffled. Everything follows from (seed, number), so two models trained
+    with the same seed see the same batches in the same order.
+    """
+    generator = torch.Generator().manual_seed(seed * 1_000_003 + number)
+    sizes = sizes.cpu()
+    order = torch.randperm(len(sizes), generator=generator)
+    batches: list[Tensor] = []
+    for chunk in order.split(batch_size * bucket):
+        chunk = chunk[sizes[chunk].argsort(stable=True)]
+        batches += list(chunk.split(batch_size))
+    for index in torch.randperm(len(batches), generator=generator).tolist():
+        yield batches[index]
