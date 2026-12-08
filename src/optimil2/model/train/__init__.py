@@ -42,3 +42,11 @@ from optimil2.model.flow import IonPairFlow, Terms, corrupt, draw_times, hide, o
 VALIDATION_SEED = 20_261_208  # keeps validation masks apart from every training seed
 
 
+def forward(model: IonPairFlow, batch: Batch, seed: int, draw: int) -> tuple[Tensor, Terms, State]:
+    """Hide labels of `batch` as (seed, draw) dictate and score the model on them: (loss per ion, terms, state)."""
+    config = model.config
+    state = corrupt(batch, draw_times(batch, config, seed, draw), config, seed, draw)
+    with torch.autocast(batch.atoms.device.type, dtype=torch.bfloat16, enabled=config.amp and batch.atoms.is_cuda):
+        logits = model(state)
+    terms = score(logits, batch, state, config)
+    return objective(terms, batch, config), terms, state
