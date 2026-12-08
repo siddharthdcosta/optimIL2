@@ -136,3 +136,10 @@ def save_checkpoint(folder: Path, config: Config, weights: dict, **recorded) -> 
     stage = folder / "model.pt.part"
     torch.save({"weights": weights, **recorded}, stage)
     stage.replace(folder / "model.pt")
+
+
+def load_config(folder: Path) -> Config:
+    """The Config of a checkpoint folder. Settings added since it was written take their defaults."""
+    saved = json.loads((folder / "config.json").read_text())
+    known = {f.name for f in fields(Config)}
+    return Config(**{name: value for name, value in saved.items() if name in known})
