@@ -52,3 +52,9 @@ def describe_ion(smiles: str) -> np.ndarray:
         raise ValueError(f"cannot read {smiles!r}")
     counts = np.log1p(_morgan.GetCountFingerprintAsNumPy(mol).astype(np.float32))
     return np.concatenate([counts, np.array([f(mol) for f in DESCRIPTORS], dtype=np.float32)])
+
+
+def describe_salts(pairs: list[tuple[str, str]]) -> Tensor:
+    """(P, 2 x ION_FEATURES) the scorer's input for (cation SMILES, anion SMILES) pairs. Each ion is read once."""
+    ions = {smiles: describe_ion(smiles) for pair in pairs for smiles in pair}
+    return torch.from_numpy(np.stack([np.concatenate([ions[cation], ions[anion]]) for cation, anion in pairs]))
