@@ -199,3 +199,24 @@ def reveal_probability(time: Tensor | float, step: float) -> Tensor:
     """Chance that a label still hidden at `time` is revealed during the next `step` of the clock."""
     time = torch.as_tensor(time, dtype=torch.float64)
     return (step / (1 - time).clamp(min=1e-12)).clamp(max=1.0)
+
+
+def reachable_charges(config: Config) -> Tensor:
+    """(max_atoms + 1, 2 * CHARGE_RANGE + 1) bool: can j atoms have formal charges that sum to s?
+
+    Row j, column s + CHARGE_RANGE. Built from the charges of the atom
+    classes in the vocabulary, so it allows whatever the data allows:
+    compensating charges, B- with N+, Cl+3 with three O-.
+    """
+    charges = sorted(set(config.atom_charges[1:]))
+    table = torch.zeros(config.max_atoms + 1, 2 * CHARGE_RANGE + 1, dtype=torch.bool)
+    table[0, CHARGE_RANGE] = True
+    for atoms in range(1, config.max_atoms + 1):
+        for charge in charges:
+            shifted = torch.roll(table[atoms - 1], charge)
+            if charge > 0:
+                shifted[:charge] = False
+            elif charge < 0:
+                shifted[charge:] = False
+            table[atoms] |= shifted
+    return table
