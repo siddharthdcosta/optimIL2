@@ -71,3 +71,32 @@ TIME, SNAP, ATOMS, BONDS = range(4)
 CHARGE_RANGE = 8  # the charge constraint tracks sums from -8 to 8
 
 
+class IonPairFlow(nn.Module):
+    """The network: the backbone, and the ion heads on top of it once `Config.ion_heads` is on."""
+
+    def __init__(self, config: Config):
+        super().__init__()
+        self.config = config
+        self.backbone = Backbone(config)
+        self.heads = IonHeads(config) if config.ion_heads else None
+
+    def forward(self, state: State) -> tuple[Tensor, Tensor]:
+        """(atom logits, bond logits) for every slot and slot pair of every ion; see Backbone.forward."""
+        return self.backbone(state, self.heads)
+
+    def load(self, weights: dict) -> None:
+        """Load a state dict. Weights for ion heads may be absent (a backbone-only checkpoint), nothing else."""
+        missing, unexpected = self.load_state_dict(weights, strict=False)
+        if unexpected or any(not name.startswith("heads.") for name in missing):
+            raise RuntimeError(f"checkpoint does not fit the model: missing {missing}, unexpected {unexpected}")
+
+    @classmethod
+    def from_checkpoint(cls, folder: Path, device: str | torch.device = "cpu", **changes) -> "IonPairFlow":
+        """The model of a checkpoint folder. `changes` override its Config, for example to add ion heads."""
+        config, payload = load_checkpoint(folder, device)
+        model = cls(config.replace(**changes)).to(device)
+        weights = payload["weights"]
+        if model.heads is None or changes.get("exchange", config.exchange) != config.exchange:
+            weights = {name: value for name, value in weights.items() if not name.startswith("heads.")}
+        model.load(weights)
+        return model
