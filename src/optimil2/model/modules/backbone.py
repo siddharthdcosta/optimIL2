@@ -26,7 +26,15 @@ Decisions:
 - No clock by default. Which labels are hidden does not depend on what they
   are, so the best prediction of a hidden label is a function of the visible
   state alone; the noise level adds nothing the counts of hidden labels do
-  not already say. `Config.clock_inputs` turns the clock on for the ablation.
+  not already say. `Config.clock_inputs` turns the clock on for the ablation;
+  measured, it changed neither the loss nor the share of valid samples.
+- Pairs are told how the revealed bonds connect their two atoms
+  (`walk_features`, `tree_inclusion`). Atoms have no names, so two carbons
+  with the same neighbours get the same vector, and a pair that reads only
+  its two atom vectors cannot tell whether a bond between them would close
+  a three-ring, close a six-ring or join two fragments. Without these inputs
+  one memorised molecule could not be sampled back, and one ion in seven
+  came out in pieces; with them, one in twenty (docs/model_results.md).
 - Everything the network is told about an ion beyond its labels is computed
   here from the partly revealed state, at every call: how many labels are
   still hidden, the charge left to place, the drawn size, and per atom the
