@@ -93,5 +93,41 @@ class Fixed(torch.nn.Module):
         )
 
 
+def check_overfit(context: dict) -> dict:
+    """1. Train on 32 salts until they are memorised, once per exchange width."""
+    salts, device, steps = context["few"], context["device"], context["overfit_steps"]
+    held = {"val": fixed_batches(salts, 32)}
+    out, models = {}, {}
+    for mode in EXCHANGES:
+        settings = {**SMALL, "ion_heads": True, "exchange": mode, "freeze_backbone": False, "lr": 2e-3}
+        settings |= {"head_lr_multiplier": 1.0, "steps": steps, "warmup_steps": 50, "eval_every": steps // 4}
+        config = context["config"].replace(batch_size=32, **settings)
+        torch.manual_seed(0)
+        model = IonPairFlow(config).to(device)
+        with tempfile.TemporaryDirectory() as folder:
+            first = float(forward(model, held["val"][0], 0, 0)[0].mean().detach())
+            fit(model, lambda number: iter([salts.batch(torch.arange(32))]), held, Path(folder), log=lambda text: None)
+            model = IonPairFlow.from_checkpoint(Path(folder), device)  # also checks that a checkpoint reloads
+        info = partner_information(model, salts, levels=8)
+        last = float(forward(model, held["val"][0], 0, 0)[0].mean())
+        out[mode] = {
+            "loss_before": round(first, 4),
+            "loss_after": round(last, 4),
+            "true_partner_nats": round((info["cation"]["true"] + info["anion"]["true"]) / 2, 3),
+            "shuffled_minus_true_nats": round(
+                (info["cation"]["shuffled_minus_true"] + info["anion"]["shuffled_minus_true"]) / 2, 3
+            ),
+        }
+        models[mode] = model
+        assert last < 0.25 * first, f"{mode}: loss only fell from {first:.3f} to {last:.3f}"
+    context["overfit"] = models
+    assert out["none"]["shuffled_minus_true_nats"] == 0, "the `none` exchange must not see the partner"
+    for mode in EXCHANGES[1:]:
+        gain = out[mode]["shuffled_minus_true_nats"]
+        assert gain > 1.0, f"{mode}: a memorised salt should be much worse with the wrong partner, got {gain} nats"
+        assert out[mode]["loss_after"] < out["none"]["loss_after"], f"{mode} should fit better than no exchange"
+    return out
+
+
 if __name__ == "__main__":
     main()
