@@ -129,5 +129,40 @@ def check_overfit(context: dict) -> dict:
     return out
 
 
+def check_equivariance(context: dict) -> dict:
+    """2. Atom logits follow a permutation P of each ion's slots as PX, bond logits as P E P^T."""
+    device, salts = context["device"], context["salts"]
+    batch = join(salts.batch(torch.arange(12)), salts.lone().batch(torch.arange(6)))
+    generator = torch.Generator().manual_seed(0)
+    width = batch.atoms.shape[1]
+    order = torch.stack(
+        [torch.cat([torch.randperm(int(n), generator=generator), torch.arange(int(n), width)]) for n in batch.size]
+    ).to(device)
+    rows = torch.arange(len(batch), device=device)[:, None]
+    out = {}
+    for name, config in variants(context["config"].replace(**SMALL)).items():
+        torch.manual_seed(0)
+        model = wake(IonPairFlow(config).to(device)).eval()
+        state = masked(batch, config)
+        moved = State(
+            state.atoms[rows, order],
+            state.bonds[rows[:, :, None], order[:, :, None], order[:, None, :]],
+            state.size,
+            state.sign,
+            state.partner,
+            state.time,
+        )
+        with torch.no_grad():
+            (atoms, bonds), (atoms_moved, bonds_moved) = model(state), model(moved)
+        real = batch.mask
+        pairs = real[:, :, None] & real[:, None, :]
+        atom_gap = (atoms_moved - atoms[rows, order])[..., 1:][real].abs().max()
+        bond_gap = (bonds_moved - bonds[rows[:, :, None], order[:, :, None], order[:, None, :]])[pairs].abs().max()
+        symmetric = (bonds - bonds.transpose(1, 2))[pairs].abs().max()
+        out[name] = {"atom_gap": float(atom_gap), "bond_gap": float(bond_gap), "bond_asymmetry": float(symmetric)}
+        assert max(out[name].values()) < 2e-3, f"{name}: not equivariant, gaps {out[name]}"
+    return out
+
+
 if __name__ == "__main__":
     main()
