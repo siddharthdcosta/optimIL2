@@ -28,7 +28,7 @@ import math
 import torch
 from torch import nn
 
-from optimil2.data.processing.molgraph import Vocab, to_smiles
+from optimil2.data.molgraph import Vocab, to_smiles
 from optimil2.evaluation import evaluate
 from optimil2.model_primitive.diffusion import GraphDiffusion
 from optimil2.model_primitive.noise import cosine_alpha_bar, posterior, transition

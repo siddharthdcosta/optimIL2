@@ -4,7 +4,7 @@ Usage:
     python scripts/model/smoke_test.py                 # CPU, and MPS if available
     python scripts/model/smoke_test.py --device cpu
 
-Needs data/processed/il_graphs/ (run scripts/data/build_graphs.py first).
+Needs data/build/IL/graphs/ (run scripts/data/build_graphs.py first).
 Nothing is trained or saved. Runs forward passes on real ILs, one backward
 pass, and full sampling; takes about a minute. What each check means is
 explained in src/optimil2/model_primitive/checks.py.
@@ -16,8 +16,8 @@ import time
 import torch
 
 from optimil2.data.graph_dataset import ILGraphs
-from optimil2.data.processing.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.processing.il_molecules import split_smiles
+from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
+from optimil2.data.build.il_molecules import split_smiles
 from optimil2.model_primitive import checks
 from optimil2.model_primitive.diffusion import build_model
 

@@ -1,7 +1,7 @@
 """Discrete graph diffusion: add noise, compute the training loss, sample.
 
 `GraphDiffusion` wraps a denoiser with the noise process of noise.py. A graph
-is the pair (x, e) described in data/processing/molgraph.py: x is (B, N) atom
+is the pair (x, e) described in data/molgraph.py: x is (B, N) atom
 class indices and e is (B, N, N) bond class indices, symmetric with a zero
 diagonal.
 
@@ -43,8 +43,8 @@ import torch.nn.functional as F
 from torch import nn
 
 from optimil2.data.graph_dataset import train_marginals
-from optimil2.data.processing.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.processing.molgraph import Vocab
+from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
+from optimil2.data.molgraph import Vocab
 from optimil2.model_primitive.denoiser import GraphTransformer
 from optimil2.model_primitive.noise import (
     NUM_STEPS,
@@ -157,7 +157,7 @@ class GraphDiffusion(nn.Module):
         """Generate graphs: start from noise and denoise for T steps.
 
         Returns (x, e) class indices, (num_graphs, N) and (num_graphs, N, N).
-        Turn them into molecules with data.processing.molgraph.decode_il.
+        Turn them into molecules with data.molgraph.decode_il.
         """
         x, e = self.sample_noise(num_graphs, generator)
         for step in range(self.num_steps, 0, -1):

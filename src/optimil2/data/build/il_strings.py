@@ -1,7 +1,7 @@
-"""Build character-token tensors from the ILGen real ionic liquids.
+"""Build character-token tensors from resolved ILThermo salts.
 
 The string twin of il_graphs.py. Takes the same cleaned, split ILs from
-il_molecules.py and writes data/processed/il_strings/:
+il_molecules.py and writes data/build/IL/strings/:
 
     train.pt, val.pt   dict of one tensor, "tokens": uint8 (M, l_max)
     vocab.json         character numbering and l_max (molstring.CharVocab)
@@ -12,7 +12,7 @@ il_molecules.py and writes data/processed/il_strings/:
     dropped.csv        one row per dropped source row, with the reason
 
 Row i of a split here is the same IL as row i of that split in
-data/processed/il_graphs/, provided both were built with the same options.
+data/build/IL/graphs/, provided both were built with the same options.
 molecules.csv and dropped.csv are then identical in the two folders, and
 il_molecules.same_molecules checks it. The token format is described in
 molstring.py. Load the result with optimil2.data.string_dataset.ILStrings.
@@ -45,11 +45,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from optimil2.data.processing.il_molecules import COLLECTED_ILS, SPLITS, MoleculeConfig, load_molecules, read_table
-from optimil2.data.processing.molstring import CharVocab, decode, encode
-from optimil2.paths import PROCESSED_DATA
+from optimil2.data.build.il_molecules import COLLECTED_ILS, SPLITS, MoleculeConfig, load_molecules, read_table
+from optimil2.data.molstring import CharVocab, decode, encode
+from optimil2.data.publish import published_directory
+from optimil2.paths import BUILD_DATA
 
-IL_STRINGS_DIR = PROCESSED_DATA / "il_strings"
+IL_STRINGS_DIR = BUILD_DATA / "IL" / "strings"
 L_MAX = 128  # positions per string
 
 
@@ -109,41 +110,42 @@ def build_il_strings(
         )
     vocab = derive_vocab(smiles, l_max)
 
-    out.mkdir(parents=True, exist_ok=True)
-    vocab.save(out / "vocab.json")
-    tensors = {split: to_tensors([il.smiles for il in molecules.ils(split)], vocab) for split in SPLITS}
-    for split in SPLITS:
-        torch.save(tensors[split], out / f"{split}.pt")
-    molecules.write_tables(out)
+    destination = out
+    with published_directory(destination) as out:
+        vocab.save(out / "vocab.json")
+        tensors = {split: to_tensors([il.smiles for il in molecules.ils(split)], vocab) for split in SPLITS}
+        for split in SPLITS:
+            torch.save(tensors[split], out / f"{split}.pt")
+        molecules.write_tables(out)
 
-    marginals = class_marginals(tensors["train"], vocab)
-    missing = [label for label, p in zip(vocab.labels(), marginals["char"]) if p == 0]
-    if missing:
-        raise RuntimeError(
-            f"characters {missing} never occur in the train split, so their noise probability would be zero. "
-            "Use another seed, and rebuild the graphs with the same one."
-        )
-    in_ils = Counter(char for text in smiles for char in set(text))
-    chars = Counter(char for text in smiles for char in text)
-    stats = {
-        **molecules.summary(),
-        "l_max": l_max,
-        "chars_per_il": {
-            "min": min(lengths),
-            "median": statistics.median(lengths),
-            "mean": round(statistics.mean(lengths), 2),
-            "max": max(lengths),
-        },
-        "char_classes": [
-            {"index": vocab.index(char), "label": char, "ils": in_ils[char], "chars": chars[char]} for char in vocab.chars[1:]
-        ],
-        "train_marginals": marginals,
-    }
-    (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+        marginals = class_marginals(tensors["train"], vocab)
+        missing = [label for label, p in zip(vocab.labels(), marginals["char"]) if p == 0]
+        if missing:
+            raise RuntimeError(
+                f"characters {missing} never occur in the train split, so their noise probability would be zero. "
+                "Use another seed, and rebuild the graphs with the same one."
+            )
+        in_ils = Counter(char for text in smiles for char in set(text))
+        chars = Counter(char for text in smiles for char in text)
+        stats = {
+            **molecules.summary(),
+            "l_max": l_max,
+            "chars_per_il": {
+                "min": min(lengths),
+                "median": statistics.median(lengths),
+                "mean": round(statistics.mean(lengths), 2),
+                "max": max(lengths),
+            },
+            "char_classes": [
+                {"index": vocab.index(char), "label": char, "ils": in_ils[char], "chars": chars[char]} for char in vocab.chars[1:]
+            ],
+            "train_marginals": marginals,
+        }
+        (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
 
-    checked = verify(out)
-    print(molecules.describe())
-    print(f"  {vocab.num_classes} character classes: {' '.join(vocab.labels())}")
-    print(f"  length {min(lengths)} to {max(lengths)} characters, padded to {l_max}")
-    print(f"  verified: all {checked:,} saved rows decode back to their SMILES")
-    return out
+        checked = verify(out)
+        print(molecules.describe())
+        print(f"  {vocab.num_classes} character classes: {' '.join(vocab.labels())}")
+        print(f"  length {min(lengths)} to {max(lengths)} characters, padded to {l_max}")
+        print(f"  verified: all {checked:,} saved rows decode back to their SMILES")
+    return destination

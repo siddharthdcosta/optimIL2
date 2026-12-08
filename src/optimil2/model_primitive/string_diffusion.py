@@ -4,7 +4,7 @@ The string twin of diffusion.py, and the controlled baseline for it: the
 same noise process applied to the characters of a SMILES instead of the
 atoms and bonds of a graph. `StringDiffusion` wraps a denoiser with the noise
 process of noise.py. A string is the (B, L) row of character class indices
-described in data/processing/molstring.py.
+described in data/molstring.py.
 
 - `add_noise` corrupts clean strings to a chosen step t.
 - `forward` runs the denoiser on noisy strings: logits over the clean classes.
@@ -52,8 +52,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from optimil2.data.processing.il_strings import IL_STRINGS_DIR
-from optimil2.data.processing.molstring import CharVocab
+from optimil2.data.build.il_strings import IL_STRINGS_DIR
+from optimil2.data.molstring import CharVocab
 from optimil2.data.string_dataset import train_marginals
 from optimil2.model_primitive.noise import (
     NUM_STEPS,
@@ -137,7 +137,7 @@ class StringDiffusion(nn.Module):
         """Generate strings: start from noise and denoise for T steps.
 
         Returns (num_strings, L) class indices. Turn each row into a SMILES
-        with data.processing.molstring.decode.
+        with data.molstring.decode.
         """
         x = self.sample_noise(num_strings, generator)
         for step in range(self.num_steps, 0, -1):

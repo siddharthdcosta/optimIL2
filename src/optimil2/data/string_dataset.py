@@ -6,9 +6,9 @@ from pathlib import Path
 import torch
 from torch.utils.data import Dataset
 
-from optimil2.data.processing.il_molecules import SPLITS
-from optimil2.data.processing.il_strings import IL_STRINGS_DIR
-from optimil2.data.processing.molstring import CharVocab
+from optimil2.data.build.il_molecules import SPLITS
+from optimil2.data.build.il_strings import IL_STRINGS_DIR
+from optimil2.data.molstring import CharVocab
 
 
 class ILStrings(Dataset):
@@ -18,7 +18,7 @@ class ILStrings(Dataset):
     is what indexing and one-hot encoding need. The default DataLoader
     collation stacks them to (B, l_max). Item i is the same IL as item i of
     graph_dataset.ILGraphs for the same split. The format is described in
-    data/processing/molstring.py.
+    data/molstring.py.
     """
 
     def __init__(self, split: str = "train", folder: Path = IL_STRINGS_DIR):

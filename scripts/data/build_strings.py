@@ -4,23 +4,23 @@ Usage:
     python scripts/data/build_strings.py
     python scripts/data/build_strings.py --l-max 160
 
-Needs data/raw/ilgen/ (run scripts/data/ilgen.py first). Writes
-data/processed/il_strings/: train.pt, val.pt, vocab.json, stats.json,
+Needs data/process/IL/pairs.csv (run scripts/data/process_ils.py first). Writes
+data/build/IL/strings/: train.pt, val.pt, vocab.json, stats.json,
 molecules.csv and dropped.csv. Takes about 15 seconds. Safe to re-run: the
 output is overwritten and is identical for the same options.
 
 The ILs and the split are the same as those of scripts/data/build_graphs.py
 when both are run with the same options, which is what a comparison of the
 string and graph models needs. Those shared options are explained in
-src/optimil2/data/processing/il_molecules.py, and the string format in
-src/optimil2/data/processing/il_strings.py.
+src/optimil2/data/build/il_molecules.py, and the string format in
+src/optimil2/data/build/il_strings.py.
 """
 
 import argparse
 
-from optimil2.data.processing.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.processing.il_molecules import add_molecule_arguments, config_from_arguments, same_molecules
-from optimil2.data.processing.il_strings import L_MAX, build_il_strings
+from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
+from optimil2.data.build.il_molecules import add_molecule_arguments, config_from_arguments, same_molecules
+from optimil2.data.build.il_strings import L_MAX, build_il_strings
 
 
 def main() -> None:

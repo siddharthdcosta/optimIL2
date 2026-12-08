@@ -1,6 +1,6 @@
 """The ionic liquids every model trains on: cleaning and the train/val split.
 
-Reads data/raw/ilgen/collected_ils.csv, decides which ILs are kept, and
+Reads data/process/IL/pairs.csv, decides which ILs are kept, and
 assigns each one to train or val. Every representation is built from this
 one result (graphs in il_graphs.py, character strings in il_strings.py), so
 the models being compared see the same molecules, in the same split, in the
@@ -17,7 +17,7 @@ For the same options the tables are identical byte for byte, whichever
 builder wrote them. `same_molecules` checks that for two output folders; it
 is the test that two datasets really hold the same molecules.
 
-Decisions made here. Counts are for the default settings: of 7,508 source
+Decisions made here. Historical counts on the earlier catalogue: of 7,508 source
 rows, 6,851 are kept and 657 dropped. Each dropped row is counted once, under
 the first rule below that it fails.
 
@@ -69,11 +69,10 @@ from pathlib import Path
 
 from rdkit import Chem, RDLogger
 
-from optimil2.data.processing.molgraph import BOND_TYPES, IL, Rejected, Vocab, decode_il, encode, read_il, skeleton_key
-from optimil2.data.raw.ilgen import ILGEN_DIR
-from optimil2.paths import ROOT
+from optimil2.data.molgraph import BOND_TYPES, IL, Rejected, Vocab, decode_il, encode, read_il, skeleton_key
+from optimil2.paths import IL_PAIRS, ROOT
 
-COLLECTED_ILS = ILGEN_DIR / "collected_ils.csv"
+COLLECTED_ILS = IL_PAIRS
 SPLITS = ("train", "val")
 
 

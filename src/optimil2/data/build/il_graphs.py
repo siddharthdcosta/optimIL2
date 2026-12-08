@@ -1,7 +1,7 @@
-"""Build graph tensors from the ILGen real ionic liquids.
+"""Build graph tensors from resolved ILThermo salts.
 
 Takes the cleaned, split ILs from il_molecules.py and writes
-data/processed/il_graphs/:
+data/build/IL/graphs/:
 
     train.pt, val.pt   dict of two tensors, "x": uint8 (M, n_max) and
                        "e": uint8 (M, n_max, n_max)
@@ -34,11 +34,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from optimil2.data.processing.il_molecules import COLLECTED_ILS, SPLITS, MoleculeConfig, load_molecules, read_table
-from optimil2.data.processing.molgraph import BOND_TYPES, IL, Vocab, decode_il, encode
-from optimil2.paths import PROCESSED_DATA
+from optimil2.data.build.il_molecules import COLLECTED_ILS, SPLITS, MoleculeConfig, load_molecules, read_table
+from optimil2.data.molgraph import BOND_TYPES, IL, Vocab, decode_il, encode
+from optimil2.data.publish import published_directory
+from optimil2.paths import BUILD_DATA
 
-IL_GRAPHS_DIR = PROCESSED_DATA / "il_graphs"
+IL_GRAPHS_DIR = BUILD_DATA / "IL" / "graphs"
 
 
 def derive_vocab(ils: list[IL], n_max: int) -> Vocab:
@@ -95,39 +96,40 @@ def build_il_graphs(
     ils = molecules.ils()
     vocab = derive_vocab(ils, config.n_max)
 
-    out.mkdir(parents=True, exist_ok=True)
-    vocab.save(out / "vocab.json")
-    tensors = {split: to_tensors(molecules.ils(split), vocab) for split in SPLITS}
-    for split in SPLITS:
-        torch.save(tensors[split], out / f"{split}.pt")
-    molecules.write_tables(out)
+    destination = out
+    with published_directory(destination) as out:
+        vocab.save(out / "vocab.json")
+        tensors = {split: to_tensors(molecules.ils(split), vocab) for split in SPLITS}
+        for split in SPLITS:
+            torch.save(tensors[split], out / f"{split}.pt")
+        molecules.write_tables(out)
 
-    marginals = class_marginals(tensors["train"], vocab)
-    missing = [label for label, p in zip(vocab.atom_labels(), marginals["atom"]) if p == 0]
-    if missing:
-        raise RuntimeError(
-            f"atom classes {missing} never occur in the train split, so their noise probability would be zero. "
-            "Use another seed or raise min_class_molecules."
-        )
-    in_ils = Counter(atom for il in ils for atom in set(il.atom_classes()))
-    atoms = Counter(atom for il in ils for atom in il.atom_classes())
-    bonds = Counter(name for il in ils for name in il.bond_names())
-    stats = {
-        **molecules.summary(),
-        "atom_classes": [
-            {"index": vocab.atom_index(atom), "label": atom.label, "ils": in_ils[atom], "atoms": atoms[atom]}
-            for atom in vocab.atoms[1:]
-        ],
-        "bond_classes": [
-            {"index": vocab.bond_index(name), "label": name, "bonds": bonds[name]} for name in vocab.bonds[1:]
-        ],
-        "train_marginals": marginals,
-    }
-    (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+        marginals = class_marginals(tensors["train"], vocab)
+        missing = [label for label, p in zip(vocab.atom_labels(), marginals["atom"]) if p == 0]
+        if missing:
+            raise RuntimeError(
+                f"atom classes {missing} never occur in the train split, so their noise probability would be zero. "
+                "Use another seed or raise min_class_molecules."
+            )
+        in_ils = Counter(atom for il in ils for atom in set(il.atom_classes()))
+        atoms = Counter(atom for il in ils for atom in il.atom_classes())
+        bonds = Counter(name for il in ils for name in il.bond_names())
+        stats = {
+            **molecules.summary(),
+            "atom_classes": [
+                {"index": vocab.atom_index(atom), "label": atom.label, "ils": in_ils[atom], "atoms": atoms[atom]}
+                for atom in vocab.atoms[1:]
+            ],
+            "bond_classes": [
+                {"index": vocab.bond_index(name), "label": name, "bonds": bonds[name]} for name in vocab.bonds[1:]
+            ],
+            "train_marginals": marginals,
+        }
+        (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
 
-    checked = verify(out)
-    print(molecules.describe())
-    print(f"  {vocab.num_atom_classes} atom classes: {' '.join(vocab.atom_labels())}")
-    print(f"  {vocab.num_bond_classes} bond classes: {' '.join(vocab.bonds)}")
-    print(f"  verified: all {checked:,} saved graphs decode back to their SMILES")
-    return out
+        checked = verify(out)
+        print(molecules.describe())
+        print(f"  {vocab.num_atom_classes} atom classes: {' '.join(vocab.atom_labels())}")
+        print(f"  {vocab.num_bond_classes} bond classes: {' '.join(vocab.bonds)}")
+        print(f"  verified: all {checked:,} saved graphs decode back to their SMILES")
+    return destination

@@ -36,11 +36,11 @@ import torch
 from torch import nn
 
 from optimil2.data.graph_dataset import ILGraphs
-from optimil2.data.processing.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.processing.il_molecules import SPLITS, same_molecules
-from optimil2.data.processing.il_strings import IL_STRINGS_DIR
-from optimil2.data.processing.molgraph import decode_il
-from optimil2.data.processing.molstring import PAD, CharVocab, decode
+from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
+from optimil2.data.build.il_molecules import SPLITS, same_molecules
+from optimil2.data.build.il_strings import IL_STRINGS_DIR
+from optimil2.data.molgraph import decode_il
+from optimil2.data.molstring import PAD, CharVocab, decode
 from optimil2.data.string_dataset import ILStrings
 from optimil2.evaluation import evaluate
 from optimil2.model_primitive.checks import assert_noise_levels, frequency_deviation, known_x0_posterior

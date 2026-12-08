@@ -5,7 +5,7 @@ Usage:
     python scripts/model/smoke_test_string.py --device cpu
 
 The string twin of scripts/model/smoke_test.py. Needs both
-data/processed/il_strings/ and data/processed/il_graphs/ (run
+data/build/IL/strings/ and data/build/IL/graphs/ (run
 scripts/data/build_strings.py and scripts/data/build_graphs.py first): it
 also checks that the two hold the same ILs. Nothing is trained or saved.
 Runs forward passes on real ILs, one backward pass, and full sampling; takes
@@ -18,8 +18,8 @@ import time
 
 import torch
 
-from optimil2.data.processing.il_molecules import split_smiles
-from optimil2.data.processing.il_strings import IL_STRINGS_DIR
+from optimil2.data.build.il_molecules import split_smiles
+from optimil2.data.build.il_strings import IL_STRINGS_DIR
 from optimil2.data.string_dataset import ILStrings
 from optimil2.model_primitive import checks, string_checks
 from optimil2.model_primitive.string_diffusion import build_string_model

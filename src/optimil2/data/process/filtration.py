@@ -327,6 +327,9 @@ def filter_ions(
         anion_rules.append(
             ("has served as the counter-ion of an organic cation", lambda ion: ion.occurs["with_organic_cation"])
         )
+    observed_counterions = {ion.smiles for ion in anions if ion.occurs["with_organic_cation"]}
+    for ion in real_anions:
+        ion.occurs["with_organic_cation"] = ion.smiles in observed_counterions
     kept_anions, steps = funnel("Anions: rules applied in order", anions, real_anions, anion_rules)
     summary["anions"] = {"rules": steps}
 

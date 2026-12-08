@@ -41,7 +41,7 @@ from dataclasses import dataclass
 
 from rdkit import Chem, rdBase
 
-from optimil2.data.processing.molgraph import Rejected, il_from_mol, read_mol
+from optimil2.data.molgraph import Rejected, il_from_mol, read_mol
 
 
 @dataclass(frozen=True)

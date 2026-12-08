@@ -6,9 +6,9 @@ from pathlib import Path
 import torch
 from torch.utils.data import Dataset
 
-from optimil2.data.processing.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.processing.il_molecules import SPLITS
-from optimil2.data.processing.molgraph import Vocab
+from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
+from optimil2.data.build.il_molecules import SPLITS
+from optimil2.data.molgraph import Vocab
 
 
 class ILGraphs(Dataset):
@@ -18,7 +18,7 @@ class ILGraphs(Dataset):
     the bond class of each slot pair, shapes (n_max,) and (n_max, n_max).
     Both are int64, which is what indexing and one-hot encoding need. The
     default DataLoader collation stacks them to (B, n_max) and
-    (B, n_max, n_max). The format is described in data/processing/molgraph.py.
+    (B, n_max, n_max). The format is described in data/molgraph.py.
     """
 
     def __init__(self, split: str = "train", folder: Path = IL_GRAPHS_DIR):
