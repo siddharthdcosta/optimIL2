@@ -155,3 +155,14 @@ def hide(state: State, which: Tensor, config: Config) -> State:
     atoms = state.atoms.masked_fill(which[:, None] & mask, config.num_atom_classes)
     bonds = state.bonds.masked_fill(which[:, None, None] & real, config.num_bond_classes)
     return State(atoms, bonds, state.size, state.sign, state.partner, state.time.masked_fill(which, 0.0))
+
+
+@dataclass
+class Terms:
+    """What the network got wrong on one batch, per ion, in nats."""
+
+    atom: Tensor  # (M,) cross-entropy summed over the ion's hidden atoms
+    bond: Tensor  # (M,) cross-entropy summed over the ion's hidden atom pairs
+    hidden_atoms: Tensor  # (M,) how many atoms were hidden
+    hidden_bonds: Tensor  # (M,) how many atom pairs were hidden
+    bond_counts: Tensor  # (M, 4) hidden pairs: bonded in truth, predicted bonded, both, both with the right order
