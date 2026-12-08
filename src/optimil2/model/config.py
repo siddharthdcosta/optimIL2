@@ -54,6 +54,7 @@ class Config:
     clock_inputs: bool = False  # feed each ion's noise level to the network; off because masking makes it redundant
     tree_feature: bool = False  # feed the spanning-tree inclusion value of each hidden bond
     walk_steps: int = 0  # feed how the revealed bonds join each atom pair, as walks of up to this many bonds
+    pair_pooling: bool = False  # atoms also read the mean and the maximum of their pair vectors in every layer
 
     # ---- ion heads: what is added on top of a pretrained backbone ----
     ion_heads: bool = False  # False is the backbone alone, which is all that lone-ion pretraining trains

@@ -38,7 +38,9 @@ Decisions:
 - Atoms see bonds through the attention bias alone: one learned number per
   head from the pair vector, added to the attention score. Valence
   bookkeeping does not depend on it, because the degree and used valence of
-  every atom are inputs.
+  every atom are inputs. `Config.pair_pooling` adds a second route for the
+  ablation: each atom reads the mean and the maximum of its pair vectors,
+  so what the pairs of one atom have worked out can be weighed together.
 - The pair update is symmetric by construction: it reads the old pair
   vector, the sum of the two atom vectors and their absolute difference. The
   bond logits of (i, j) and (j, i) are therefore the same numbers.
@@ -249,6 +251,11 @@ class Layer(nn.Module):
         self.query_key_value = nn.Linear(width, 3 * width)
         self.bias = nn.Linear(pair_width, config.heads)
         self.attended = nn.Linear(width, width)
+        self.pooled = (
+            nn.Sequential(nn.LayerNorm(2 * pair_width), nn.Linear(2 * pair_width, width))
+            if config.pair_pooling
+            else None
+        )
         self.atom_ff = nn.Sequential(
             nn.LayerNorm(width), nn.Linear(width, 2 * width), nn.GELU(), nn.Linear(2 * width, width)
         )
@@ -260,7 +267,10 @@ class Layer(nn.Module):
         )
 
     def update_atoms(self, x: Tensor, e: Tensor, mask: Tensor) -> Tensor:
-        """Attention within the ion, each score shifted by a number read from the pair vector; then feed-forward."""
+        """Attention within the ion, each score shifted by a number read from the pair vector; then feed-forward.
+
+        With `Config.pair_pooling` the atom also reads its pair vectors pooled over its partners.
+        """
         count, slots, width = x.shape
         parts = self.query_key_value(self.norm_attend(x)).view(count, slots, 3, self.heads, width // self.heads)
         query, key, value = parts.permute(2, 0, 3, 1, 4)  # each (M, heads, N, width / heads)
@@ -268,6 +278,11 @@ class Layer(nn.Module):
         bias = bias.masked_fill(~mask[:, None, None, :], float("-inf"))  # PAD slots are never attended to
         attended = F.scaled_dot_product_attention(query, key, value, attn_mask=bias.to(query.dtype))
         x = x + self.attended(attended.transpose(1, 2).reshape(count, slots, width))
+        if self.pooled is not None:
+            partners = mask[:, None, :, None]  # the pairs (i, j) of atom i whose j is a real atom
+            mean = (e * partners).sum(2) / mask.sum(1).clamp(min=1)[:, None, None]
+            highest = e.masked_fill(~partners, float("-inf")).amax(2)
+            x = x + self.pooled(torch.cat([mean, highest], -1).to(x.dtype))
         return x + self.atom_ff(x)
 
     def update_pairs(self, x: Tensor, e: Tensor) -> Tensor:
