@@ -45,3 +45,10 @@ ION_FEATURES = FINGERPRINT_SIZE + len(DESCRIPTORS)
 _morgan = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=FINGERPRINT_SIZE)
 
 
+def describe_ion(smiles: str) -> np.ndarray:
+    """(ION_FEATURES,) one ion: log-scaled Morgan counts, then the descriptors. Raises ValueError if unparsable."""
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        raise ValueError(f"cannot read {smiles!r}")
+    counts = np.log1p(_morgan.GetCountFingerprintAsNumPy(mol).astype(np.float32))
+    return np.concatenate([counts, np.array([f(mol) for f in DESCRIPTORS], dtype=np.float32)])
