@@ -146,3 +146,11 @@ def loss_by_time(
         out[f"{share:g}"] = {name: value for name, value in report.items() if "nats_per_label" in name or "bond_" in name}
     model.train(was_training)
     return out
+
+
+def learning_rate(step: int, config: Config) -> float:
+    """Share of the peak learning rate at `step`: linear warmup, then cosine decay to zero at the last step."""
+    if step < config.warmup_steps:
+        return (step + 1) / config.warmup_steps
+    progress = (step - config.warmup_steps) / max(1, config.steps - config.warmup_steps)
+    return 0.5 * (1 + math.cos(math.pi * min(1.0, progress)))
