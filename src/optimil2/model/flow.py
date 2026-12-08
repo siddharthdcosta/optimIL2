@@ -422,3 +422,42 @@ def generate(
             reads[row] = (ions[2 * position], ions[2 * position + 1])
     model.train(was_training)
     return reads
+
+
+def complete(
+    model: IonPairFlow, prior: SizePrior, smiles: str, count: int, seed: int = 0, batch_size: int = 512, **sampler
+) -> list[tuple[str | None, str]]:
+    """Draw `count` partners for one given ion; each is (SMILES, "ok") or (None, why it is not a valid ion).
+
+    The given ion is fully revealed from the first step and never changed:
+    the condition the endpoint snaps train for. The partner's size is drawn
+    from `prior` given the size of the given ion. Raises molgraph.Rejected
+    if `smiles` is not one singly charged ion, and ValueError or KeyError if
+    the model's vocabulary cannot hold it.
+    """
+    device = next(model.parameters()).device
+    was_training = model.training
+    model.eval()
+    vocab = model.config.vocab()
+    ion = read_ion(smiles)
+    atoms, bonds = (torch.from_numpy(array).long().to(device) for array in encode(ion, vocab))
+    sizes = prior.draw_partner(-ion.sign, count, torch.Generator().manual_seed(seed), given=ion.num_atoms)
+    generator = torch.Generator(device=device).manual_seed(seed)
+    given_row = 0 if ion.sign > 0 else 1  # rows go cation, anion
+    reads: list = [None] * count
+    for rows in sizes.argsort(stable=True).split(batch_size):
+        both = torch.full((len(rows), 2), ion.num_atoms)
+        both[:, 1 - given_row] = sizes[rows]
+        index = torch.arange(2 * len(rows), device=device)
+        start = blank(both.flatten().to(device), 1 - 2 * (index & 1), index ^ 1)
+        fixed = (index & 1) == given_row
+        width = start.atoms.shape[1]
+        start.atoms[fixed] = atoms[:width]
+        start.bonds[fixed] = bonds[:width, :width]
+        made_atoms, made_bonds = sample(model, start, fixed=fixed, generator=generator, **sampler)
+        ions = read_out(made_atoms[~fixed], made_bonds[~fixed], start.sign[~fixed], vocab)
+        for row, read in zip(rows.tolist(), ions):
+            reads[row] = read
+    model.train(was_training)
+    return reads
+
