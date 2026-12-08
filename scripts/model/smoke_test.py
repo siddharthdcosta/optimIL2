@@ -73,5 +73,9 @@ def variants(config: Config) -> dict[str, Config]:
     return out
 
 
+def masked(batch: Batch, config: Config, draw: int = 0) -> State:
+    return corrupt(batch, draw_times(batch, config, 1, draw), config, 1, draw)
+
+
 if __name__ == "__main__":
     main()
