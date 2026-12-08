@@ -154,3 +154,16 @@ def learning_rate(step: int, config: Config) -> float:
         return (step + 1) / config.warmup_steps
     progress = (step - config.warmup_steps) / max(1, config.steps - config.warmup_steps)
     return 0.5 * (1 + math.cos(math.pi * min(1.0, progress)))
+
+
+def optimiser(model: IonPairFlow) -> torch.optim.Optimizer:
+    """AdamW over what this phase trains: the ion heads, and the backbone unless it is frozen."""
+    config = model.config
+    frozen = model.heads is not None and config.freeze_backbone
+    model.backbone.requires_grad_(not frozen)
+    groups = [] if frozen else [{"params": list(model.backbone.parameters()), "lr": config.lr}]
+    if model.heads is not None:
+        groups.append({"params": list(model.heads.parameters()), "lr": config.lr * config.head_lr_multiplier})
+    for group in groups:
+        group["peak"] = group["lr"]
+    return torch.optim.AdamW(groups, weight_decay=config.weight_decay)
