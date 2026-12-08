@@ -278,3 +278,23 @@ def load_salts(folder: Path, split: str) -> Salts:
     sign = torch.tensor([block[2] for block in blocks], dtype=torch.int8)
     ions = Ions(atoms, bonds, sign, [block[3] for block in blocks])
     return Salts(ions, torch.tensor(cation), torch.tensor(anion))
+
+
+def pubchem_salts(folder: Path, count: int, seed: int, non_halide_share: float = 0.5) -> list[tuple[str, str]]:
+    """A fixed subset of the PubChem salts whose two ions both pass the filter (data/process/pubchem/<level>/).
+
+    Sixty percent of those salts are halides. Drawn at random, the pairing
+    stage would mostly see four anions, so `non_halide_share` of the subset
+    is drawn from the salts with any other anion. Returns (cation, anion)
+    SMILES, in a fixed order for a given seed.
+    """
+    with gzip.open(folder / "pairs.csv.gz", "rt", newline="") as file:
+        pairs = [(row["cation"], row["anion"]) for row in csv.DictReader(file)]
+    halide = [pair for pair in pairs if pair[1] in HALIDES]
+    other = [pair for pair in pairs if pair[1] not in HALIDES]
+    generator = np.random.default_rng(seed)
+    wanted_other = min(len(other), int(round(count * non_halide_share)))
+    wanted_halide = min(len(halide), count - wanted_other)
+    chosen = [other[i] for i in generator.choice(len(other), wanted_other, replace=False)]
+    chosen += [halide[i] for i in generator.choice(len(halide), wanted_halide, replace=False)]
+    return [chosen[i] for i in generator.permutation(len(chosen))]
