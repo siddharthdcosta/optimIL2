@@ -291,3 +291,32 @@ def predict(
         bond_log = (1 - guidance) * without_bond + guidance * bond_log
     atom_probabilities = F.pad((atom_log / temperature).softmax(-1), (1, 0))  # PAD keeps probability zero
     return atom_probabilities, (bond_log / temperature).softmax(-1)
+
+
+def most_certain(
+    atom_probabilities: Tensor,
+    bond_probabilities: Tensor,
+    hidden_atom: Tensor,
+    hidden_bond: Tensor,
+    chance: Tensor,
+    generator: torch.Generator | None,
+) -> tuple[Tensor, Tensor]:
+    """Which hidden labels to reveal this step when the most certain go first: (atoms (M, N), bonds (M, N, N)).
+
+    The number revealed per ion is drawn as under the random rule (each
+    hidden label with probability `chance` (M,)), so the pace is unchanged.
+    Which ones is not random: the labels whose prediction puts the most
+    weight on a single class, atoms and bonds ranked together. Labels the
+    network is unsure of stay hidden until more of the ion is visible.
+    """
+    count, width = hidden_atom.shape
+    device = hidden_atom.device
+    certainty = torch.cat([atom_probabilities.amax(-1), bond_probabilities.amax(-1).flatten(1)], 1)
+    hidden = torch.cat([hidden_atom, hidden_bond.flatten(1)], 1)
+    # Equal certainties are common (a fully hidden ion has one prediction for all its atoms): break ties at random.
+    certainty = certainty + 1e-4 * torch.rand(certainty.shape, generator=generator, device=device)
+    certainty = certainty.masked_fill(~hidden, float("-inf"))
+    wanted = torch.binomial(hidden.sum(1).float(), chance.clamp(0, 1), generator=generator)
+    rank = certainty.argsort(1, descending=True).argsort(1)
+    chosen = (rank < wanted[:, None]) & hidden
+    return chosen[:, :width], chosen[:, width:].view(count, width, width)
