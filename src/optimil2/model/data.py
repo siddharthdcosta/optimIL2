@@ -189,3 +189,26 @@ class Salts:
         """The distinct ions of these salts as a source of lone ions, each ion once however many salts hold it."""
         rows = torch.unique(torch.cat([self.cation, self.anion]))
         return LoneIons(self.ions.take(rows), key_offset)
+
+
+def join(first: Batch, second: Batch) -> Batch:
+    """One batch holding the ions of both, padded to the wider of the two."""
+    width = max(first.atoms.shape[1], second.atoms.shape[1])
+
+    def widen(batch: Batch) -> tuple[Tensor, Tensor]:
+        extra = width - batch.atoms.shape[1]
+        return (
+            torch.nn.functional.pad(batch.atoms, (0, extra), value=PAD),
+            torch.nn.functional.pad(batch.bonds, (0, extra, 0, extra), value=0),
+        )
+
+    (atoms_a, bonds_a), (atoms_b, bonds_b) = widen(first), widen(second)
+    partner = torch.where(second.partner >= 0, second.partner + len(first), second.partner)
+    return Batch(
+        torch.cat([atoms_a, atoms_b]),
+        torch.cat([bonds_a, bonds_b]),
+        torch.cat([first.size, second.size]),
+        torch.cat([first.sign, second.sign]),
+        torch.cat([first.partner, partner]),
+        torch.cat([first.key, second.key]),
+    )
