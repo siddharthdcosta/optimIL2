@@ -392,3 +392,33 @@ def sample(
             bonds[lower] = bonds.transpose(1, 2)[lower]  # one draw per unordered pair, mirrored
         state = State(atoms, bonds, state.size, state.sign, state.partner, state.time)
     return state.atoms, state.bonds
+
+
+def generate(
+    model: IonPairFlow, prior: SizePrior, count: int, seed: int = 0, batch_size: int = 512, **sampler
+) -> list[tuple[tuple[str | None, str], tuple[str | None, str]]]:
+    """Draw `count` salts from nothing; each is ((cation SMILES, "ok"), (anion SMILES, "ok")) or the failure reasons.
+
+    Sizes come from `prior` and depend on `seed` alone, so two models
+    sampled with the same seed are asked for the same sizes. `sampler` is
+    passed to `sample` (steps, guidance, constrain, order, reveal,
+    temperature). The result is what evaluation.score_salts counts.
+    """
+    device = next(model.parameters()).device
+    was_training = model.training
+    model.eval()
+    cation, anion = prior.draw(count, torch.Generator().manual_seed(seed))
+    order = torch.maximum(cation, anion).argsort(stable=True)  # batches of similar size
+    generator = torch.Generator(device=device).manual_seed(seed)
+    vocab = model.config.vocab()
+    reads: list = [None] * count
+    for rows in order.split(batch_size):
+        sizes = torch.stack([cation[rows], anion[rows]], 1).flatten().to(device)
+        index = torch.arange(len(sizes), device=device)
+        sign = 1 - 2 * (index & 1)
+        atoms, bonds = sample(model, blank(sizes, sign, index ^ 1), generator=generator, **sampler)
+        ions = read_out(atoms, bonds, sign, vocab)
+        for position, row in enumerate(rows.tolist()):
+            reads[row] = (ions[2 * position], ions[2 * position + 1])
+    model.train(was_training)
+    return reads
