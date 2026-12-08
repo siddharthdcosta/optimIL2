@@ -88,3 +88,7 @@ def main() -> None:
     print(f"{len(valid)} of {len(reads)} draws are valid salts, {len(set(valid))} distinct, "
           f"{len(set(valid) & known)} of them training salts")
     print(f"Saved to {out}")
+
+
+if __name__ == "__main__":
+    main()
