@@ -125,3 +125,14 @@ class Config:
 
     def replace(self, **changes) -> "Config":
         return replace(self, **changes)
+
+
+def save_checkpoint(folder: Path, config: Config, weights: dict, **recorded) -> None:
+    """Write config.json and model.pt into folder. Each file is replaced whole, never left half written."""
+    folder.mkdir(parents=True, exist_ok=True)
+    stage = folder / "config.json.part"
+    stage.write_text(json.dumps(asdict(config), indent=2) + "\n")
+    stage.replace(folder / "config.json")
+    stage = folder / "model.pt.part"
+    torch.save({"weights": weights, **recorded}, stage)
+    stage.replace(folder / "model.pt")
