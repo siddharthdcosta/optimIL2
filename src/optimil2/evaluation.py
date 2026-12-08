@@ -34,6 +34,12 @@ Decisions:
   novelty are still measured on the valid samples.
 - With no valid sample, uniqueness and novelty are undefined and reported as
   None, not as 0.
+- `score_salts` is the scorer for a model that generates the two ions as two
+  graphs (optimil2.model). It counts per 1,000 draws and splits what is new
+  by how it is new: a salt can be new because two known ions were never
+  paired, or because one or both ions are new. These are different claims
+  and the first is much the easier, so one "novelty" share would hide what
+  the model did.
 """
 
 from collections.abc import Iterable
