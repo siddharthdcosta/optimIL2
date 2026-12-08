@@ -66,3 +66,52 @@ def sinusoid(value: Tensor, width: int, longest: float) -> Tensor:
     periods = 2 * (longest / 2) ** (torch.arange(half, device=value.device) / (half - 1))
     angle = value[..., None].float() * (2 * math.pi / periods)
     return torch.cat([angle.sin(), angle.cos()], -1)
+
+
+def tree_inclusion(bonds: Tensor, mask: Tensor, bond_mask: int) -> Tensor:
+    """For every hidden bond, how likely a random spanning tree of the still-possible graph includes it.
+
+    Returns (M, N, N, 3): the inclusion value, a flag for pairs already in
+    the same revealed fragment, and a flag for ions that no completion can
+    connect any more.
+
+    The atoms joined by revealed bonds form fragments. Contract each to one
+    node; every hidden pair between two fragments is a possible edge. The
+    value of a hidden pair is its probability of being in a uniform random
+    spanning tree of that multigraph, which is its effective resistance: 1
+    for the last possible link between two fragments, 2/n for every pair of
+    a fully hidden ion, 0 inside a fragment. It says whether a bond is
+    needed to keep the ion in one piece, which no local feature can. It is
+    an input, never a rule: a pair with value 0 can still close a ring.
+    """
+    count, width = mask.shape
+    eye = torch.eye(width, dtype=torch.bool, device=mask.device)
+    real = mask[:, :, None] & mask[:, None, :]
+    hidden = (bonds == bond_mask) & real & ~eye
+    shown = (bonds > 0) & (bonds < bond_mask) & real
+
+    def components(adjacency: Tensor) -> Tensor:
+        reach = (adjacency | eye).double()
+        for _ in range(max(1, math.ceil(math.log2(width)))):
+            reach = (reach @ reach).clamp(max=1)
+        return reach > 0
+
+    together = components(shown)  # (M, N, N): same revealed fragment
+    first = together.double().argmax(-1)  # each atom's fragment, named by its lowest slot
+    member = F.one_hot(first, width).double() * mask[:, :, None]  # (M, N, fragments)
+    possible = (hidden & ~together).double()
+    edges = member.transpose(1, 2) @ possible @ member  # parallel possible edges between fragments
+    active = member.sum(1) > 0  # slots that name a fragment
+    nodes = active.sum(1).clamp(min=1).double()
+    laplacian = torch.diag_embed(edges.sum(-1)) - edges
+    # Inverting L + J/n gives the pseudoinverse of L plus J/n on a connected graph. Unused slots get
+    # a 1 on the diagonal so the matrix stays invertible; the small ridge covers disconnected cases.
+    both = (active[:, :, None] & active[:, None, :]).double()
+    system = laplacian + both / nodes[:, None, None] + torch.diag_embed((~active).double() + 1e-9)
+    inverse = torch.linalg.inv(system)
+    diagonal = torch.diagonal(inverse, dim1=1, dim2=2)
+    resistance = diagonal[:, :, None] + diagonal[:, None, :] - 2 * inverse
+    value = (member @ resistance @ member.transpose(1, 2)).clamp(0, 1) * possible
+    stranded = ~components(shown | hidden)[:, 0].masked_fill(~mask, True).all(-1)
+    flags = torch.stack([value, (together & hidden).double(), stranded[:, None, None].expand_as(value).double()], -1)
+    return flags.float()
