@@ -64,5 +64,14 @@ def wake(model: IonPairFlow, seed: int = 0) -> IonPairFlow:
     return model
 
 
+def variants(config: Config) -> dict[str, Config]:
+    """Every head variant that changes what the network computes."""
+    out = {mode: config.replace(ion_heads=True, exchange=mode) for mode in EXCHANGES}
+    out["vector, attention pool"] = config.replace(ion_heads=True, exchange="vector", exchange_pool="attention")
+    out["vector, tree feature, clock"] = config.replace(ion_heads=True, tree_feature=True, clock_inputs=True)
+    out["vector, walk features"] = config.replace(ion_heads=True, walk_steps=8)
+    return out
+
+
 if __name__ == "__main__":
     main()
