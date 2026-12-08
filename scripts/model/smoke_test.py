@@ -212,5 +212,43 @@ def check_padding(context: dict) -> dict:
     return out
 
 
+def check_bookkeeping(context: dict) -> dict:
+    """5. Halides have no bond term; an absent partner and a hidden one differ; losses are split by sign."""
+    device, salts, config = context["device"], context["salts"], context["config"].replace(**SMALL)
+    single = (salts.ions.size[salts.anion] == 1).nonzero()[:, 0][:8]
+    assert len(single) > 0, "no monatomic anion in the data"
+    torch.manual_seed(0)
+    model = wake(IonPairFlow(config.replace(ion_heads=True)).to(device)).eval()
+    batch = salts.batch(single)
+    with torch.no_grad():
+        per_ion, terms, state = forward(model, batch, 0, 0)
+    halide = batch.size == 1
+    assert bool((terms.bond[halide] == 0).all()) and bool((terms.hidden_bonds[halide] == 0).all())
+    assert bool(torch.isfinite(per_ion).all())
+
+    # The cation of a salt whose anion is fully hidden, against the same cation with no anion at all.
+    cations = torch.arange(len(batch), device=device) % 2 == 0
+    clean = State(batch.atoms, batch.bonds, batch.size, batch.sign, batch.partner, torch.ones(len(batch), device=device))
+    hidden_partner = hide(clean, ~cations, config)
+    absent = State(clean.atoms, clean.bonds, clean.size, clean.sign, torch.full_like(clean.partner, -1), clean.time)
+    with torch.no_grad():
+        gap = (model(hidden_partner)[0] - model(absent)[0])[cations][..., 1:]
+        gap = float(gap[batch.mask[cations]].abs().max())
+    assert gap > 1e-3, "a hidden partner and no partner look the same to the network"
+
+    tally = Tally()
+    tally.add(per_ion, terms, batch)
+    report = tally.report()
+    by_hand = {"cation_loss": float(per_ion[batch.sign > 0].mean()), "anion_loss": float(per_ion[batch.sign < 0].mean())}
+    for name, value in by_hand.items():
+        assert abs(report[name] - value) < 1e-5, f"{name}: logged {report[name]}, by hand {value}"
+    return {
+        "monatomic_anions_checked": int(halide.sum()),
+        "their_bond_term": float(terms.bond[halide].abs().max()),
+        "hidden_vs_absent_partner_logit_gap": gap,
+        "per_sign_losses": {name: round(report[name], 4) for name in by_hand},
+    }
+
+
 if __name__ == "__main__":
     main()
