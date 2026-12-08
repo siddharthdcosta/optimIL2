@@ -1,61 +1,60 @@
-"""Build the crude diffusion model with random weights and check it.
+"""Smoke-test the two-ion model: the nine checks of MODEL.plan.md, on real ILs.
 
 Usage:
-    python scripts/model/smoke_test.py                 # CPU, and MPS if available
-    python scripts/model/smoke_test.py --device cpu
+    python scripts/model/smoke_test.py                     # all checks on the CPU, a few minutes
+    python scripts/model/smoke_test.py --device cuda
+    python scripts/model/smoke_test.py --only equivariance padding
+    python scripts/model/smoke_test.py --json docs/smoke.json
 
-Needs data/build/IL/graphs/ (run scripts/data/build_graphs.py first).
-Nothing is trained or saved. Runs forward passes on real ILs, one backward
-pass, and full sampling; takes about a minute. What each check means is
-explained in src/optimil2/model_primitive/checks.py.
+Needs data/build/IL/graphs/ (scripts/run/build_data.py). Trains nothing that
+is kept: the overfit models live in a temporary folder.
+
+The checks, by the numbering of MODEL.plan.md ("Smoke tests"):
+    1  overfit         32 salts are memorised with every exchange width, and the exchange is used
+    2  equivariance    permuting an ion's slots permutes its logits, with every head variant switched on
+    3  no_op           fresh ion heads change nothing: output equals the backbone alone
+    4  padding         an ion's loss is the same alone and in a batch padded to a larger ion
+    5  bookkeeping     halides have no bond term; absent and hidden partners differ; losses are logged per sign
+    6  reveal          the reveal probabilities, and many small steps give the same labels as one step
+    7  round_trip      every IL in molecules.csv survives encode -> blocks -> decode
+    8  charge          the charge constraint allows every real ion and never spends the budget twice
+    9  sampler         sampling runs end to end at 32, 64 and 128 steps on the overfit model, in every mode;
+                       every draw is a readable ion or a recorded failure
+(Check 10 of the brief, "the old primitive's checks keep passing", is void: the primitive was removed.)
 """
 
 import argparse
+import json
+import tempfile
 import time
+from pathlib import Path
 
 import torch
 
-from optimil2.data.graph_dataset import ILGraphs
 from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.build.il_molecules import split_smiles
-from optimil2.model_primitive import checks
-from optimil2.model_primitive.diffusion import build_model
+from optimil2.data.build.il_molecules import read_table
+from optimil2.data.molgraph import Vocab, decode_il, read_ion
+from optimil2.evaluation import score_salts
+from optimil2.model.config import EXCHANGES, Config
+from optimil2.model.data import Batch, SizePrior, State, blank, encode_salts, join, load_salts, read_out
+from optimil2.model.flow import (
+    IonPairFlow,
+    corrupt,
+    draw_atoms,
+    draw_times,
+    generate,
+    hide,
+    objective,
+    reachable_charges,
+    reveal_probability,
+    sample,
+    score,
+)
+from optimil2.model.train import Tally, fit, fixed_batches, forward, partner_information
+
+SMALL = {"layers": 2, "heads": 2, "width": 64, "pair_width": 16, "amp": False}  # fast on a CPU, every code path
 
 
-def run(device: str, batch_size: int) -> None:
-    torch.manual_seed(0)
-    data = ILGraphs("train")
-    train_smiles = split_smiles(IL_GRAPHS_DIR, "train")
-    model = build_model().to(device)
-    x0 = torch.stack([data[i][0] for i in range(batch_size)]).to(device)
-    e0 = torch.stack([data[i][1] for i in range(batch_size)]).to(device)
-    parameters = sum(p.numel() for p in model.parameters())
-    print(f"\n[{device}] {parameters:,} parameters, {model.num_steps} steps, batch of {batch_size} ILs with {model.num_slots} slots")
-
-    steps = [
-        ("noise math", lambda: checks.check_noise_math(model.atom_marginals.cpu())),
-        ("add noise", lambda: checks.check_add_noise(model, x0, e0)),
-        ("denoiser", lambda: checks.check_denoiser(model, x0, e0)),
-        ("loss", lambda: checks.check_loss(model, x0, e0)),
-        ("reverse process", lambda: checks.check_reverse_process(model, x0, e0)),
-        ("sampling", lambda: checks.check_sampling(model, data.vocab, train_smiles)),
-    ]
-    for name, check in steps:
-        start = time.perf_counter()
-        summary = check()
-        print(f"  ok  {name:16s} {summary}  ({time.perf_counter() - start:.1f}s)")
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--device", choices=["cpu", "mps"], help="default: cpu, then mps if available")
-    parser.add_argument("--batch-size", type=int, default=32)
-    args = parser.parse_args()
-
-    devices = [args.device] if args.device else ["cpu"] + (["mps"] if torch.backends.mps.is_available() else [])
-    for device in devices:
-        run(device, args.batch_size)
-    print("\nAll checks passed.")
 
 
 if __name__ == "__main__":
