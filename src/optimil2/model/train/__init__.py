@@ -50,3 +50,53 @@ def forward(model: IonPairFlow, batch: Batch, seed: int, draw: int) -> tuple[Ten
         logits = model(state)
     terms = score(logits, batch, state, config)
     return objective(terms, batch, config), terms, state
+
+
+class Tally:
+    """Running sums of the loss terms of many batches, reported per sign."""
+
+    NAMES = ("ions", "loss", "atom", "bond", "atom_nats", "bond_nats", "hidden_atoms", "hidden_bonds")
+
+    def __init__(self) -> None:
+        self.totals = torch.zeros(2, len(self.NAMES), dtype=torch.float64)  # cation row, anion row
+        self.bonds = torch.zeros(4, dtype=torch.float64)
+
+    def add(self, per_ion: Tensor, terms: Terms, batch: Batch) -> None:
+        pairs = (batch.size * (batch.size - 1) // 2).clamp(min=1)
+        values = torch.stack(
+            [
+                torch.ones_like(per_ion),
+                per_ion,
+                terms.atom / batch.size,
+                terms.bond / pairs,
+                terms.atom,
+                terms.bond,
+                terms.hidden_atoms,
+                terms.hidden_bonds,
+            ],
+            1,
+        ).double()
+        signs = torch.stack([batch.sign > 0, batch.sign < 0]).double()
+        self.totals += (signs @ values).cpu()  # one transfer per batch
+        self.bonds += terms.bond_counts.sum(0).double().cpu()
+
+    def report(self) -> dict[str, float]:
+        """Means over ions of the normalised terms, nats per hidden label, and how well bonds are placed."""
+        out: dict[str, float] = {}
+        sums_by_sign = {
+            sign: dict(zip(self.NAMES, row.tolist())) for sign, row in zip(("cation", "anion"), self.totals)
+        }
+        ions = sum(sums["ions"] for sums in sums_by_sign.values())
+        out["loss"] = sum(sums["loss"] for sums in sums_by_sign.values()) / max(ions, 1)
+        for sign, sums in sums_by_sign.items():
+            count = max(sums["ions"], 1)
+            out[f"{sign}_loss"] = sums["loss"] / count
+            out[f"{sign}_atom"] = sums["atom"] / count
+            out[f"{sign}_bond"] = sums["bond"] / count
+            out[f"{sign}_atom_nats_per_label"] = sums["atom_nats"] / max(sums["hidden_atoms"], 1)
+            out[f"{sign}_bond_nats_per_label"] = sums["bond_nats"] / max(sums["hidden_bonds"], 1)
+        bonded, guessed, both, right = self.bonds.tolist()
+        out["bond_precision"] = both / max(guessed, 1)
+        out["bond_recall"] = both / max(bonded, 1)
+        out["bond_order_accuracy"] = right / max(bonded, 1)
+        return out
