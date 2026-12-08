@@ -45,9 +45,11 @@ DEFAULTS = {
 def train(out: Path, start: Path | None, data: Path = IL_GRAPHS_DIR, device: str = "cuda", **settings) -> dict:
     """Train on the real IL pairs, from the checkpoint folder `start` or from scratch, into `out`.
 
-    `data` is the IL graph build. `settings` override Config fields.
+    `data` is the IL graph build. `settings` override Config fields. From
+    scratch the backbone trains unless told otherwise: there is nothing
+    pretrained to protect by freezing it.
     """
-    settings = {**DEFAULTS, **settings}
+    settings = {**DEFAULTS, **({"freeze_backbone": False} if start is None else {}), **settings}
     if start is None:
         model = IonPairFlow(Config.for_vocab(Vocab.load(data / "vocab.json"), **settings)).to(device)
     else:
