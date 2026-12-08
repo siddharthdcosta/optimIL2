@@ -189,5 +189,28 @@ def check_no_op(context: dict) -> dict:
     return out
 
 
+def check_padding(context: dict) -> dict:
+    """4. Each ion's loss in a mixed-size batch equals its loss in a batch of its salt alone."""
+    device, salts = context["device"], context["salts"]
+    sizes = salts.sizes.cpu()
+    rows = torch.cat([sizes.argsort()[:6], sizes.argsort(descending=True)[:6]])  # the smallest with the largest
+    out = {}
+    for name, config in variants(context["config"].replace(**SMALL)).items():
+        torch.manual_seed(0)
+        model = wake(IonPairFlow(config).to(device)).eval()
+        with torch.no_grad():
+            together, terms, _ = forward(model, salts.batch(rows), 0, 0)
+            alone = torch.cat([forward(model, salts.batch(rows[i : i + 1]), 0, 0)[0] for i in range(len(rows))])
+        gap = float((together - alone).abs().max())
+        out[name] = {"largest_loss_difference": gap}
+        assert gap < 2e-4, f"{name}: padding changed a loss by {gap}"
+    batch = salts.batch(rows)
+    out["widths"] = {"batch": int(batch.atoms.shape[1]), "smallest_ion": int(batch.size.min())}
+    state = masked(batch, context["config"])
+    hidden = (state.atoms == context["config"].num_atom_classes).sum(1)
+    assert bool((hidden <= batch.size).all()) and not bool((state.atoms[~batch.mask] != 0).any()), "PAD was masked"
+    return out
+
+
 if __name__ == "__main__":
     main()
