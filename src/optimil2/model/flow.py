@@ -166,3 +166,24 @@ class Terms:
     hidden_atoms: Tensor  # (M,) how many atoms were hidden
     hidden_bonds: Tensor  # (M,) how many atom pairs were hidden
     bond_counts: Tensor  # (M, 4) hidden pairs: bonded in truth, predicted bonded, both, both with the right order
+
+
+def score(logits: tuple[Tensor, Tensor], batch: Batch, state: State, config: Config) -> Terms:
+    """Cross-entropy of the clean labels of `batch` at the positions `state` hides."""
+    atom_logits, bond_logits = logits
+    hidden_atom = (state.atoms == config.num_atom_classes) & batch.mask
+    hidden_bond = (state.bonds == config.num_bond_classes) & batch.pairs
+    atom_target = batch.atoms.masked_fill(~hidden_atom, -100)
+    bond_target = batch.bonds.masked_fill(~hidden_bond, -100)
+    atom = F.cross_entropy(atom_logits.transpose(1, 2), atom_target, reduction="none")
+    bond = F.cross_entropy(bond_logits.permute(0, 3, 1, 2), bond_target, reduction="none")
+    guess = bond_logits.argmax(-1)
+    bonded, guessed = hidden_bond & (batch.bonds > 0), hidden_bond & (guess > 0)
+    counts = [bonded, guessed, bonded & guessed, bonded & (guess == batch.bonds)]
+    return Terms(
+        atom.sum(1),
+        bond.sum((1, 2)),
+        hidden_atom.sum(1),
+        hidden_bond.sum((1, 2)),
+        torch.stack([count.sum((1, 2)) for count in counts], 1),
+    )
