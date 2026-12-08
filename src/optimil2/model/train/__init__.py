@@ -173,3 +173,80 @@ def fixed_batches(source: LoneIons | Salts, batch_size: int, limit: int | None =
     """The first `limit` examples of a source as batches of similar size, the same batches every time."""
     order = source.sizes.cpu()[:limit].argsort(stable=True)
     return [source.batch(rows) for rows in order.split(batch_size)]
+
+
+def fit(
+    model: IonPairFlow,
+    batches: Callable[[int], Iterator[Batch]],
+    validation: dict[str, list[Batch]],
+    folder: Path,
+    log: Callable[[str], None] = print,
+    **recorded,
+) -> dict:
+    """Train `model` for one phase and leave its best checkpoint in `folder`.
+
+    `batches(number)` yields the batches of pass `number` over the training
+    data, already on the model's device. `validation` names one or more
+    fixed validation sets; the first decides which checkpoint is kept and
+    when to stop, the others are only logged. `recorded` is saved in the
+    checkpoint beside the weights (a size prior, the data that was used).
+    Returns the last line of log.jsonl with the best validation loss added.
+    """
+    config = model.config
+    optim = optimiser(model)
+    folder.mkdir(parents=True, exist_ok=True)
+    log_path = folder / "log.jsonl"
+    log_path.write_text("")
+    trained = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    log(f"[fit] {folder.name}: {trained:,} of {sum(p.numel() for p in model.parameters()):,} parameters train")
+
+    best, stale, step, number = float("inf"), 0, 0, 0
+    line: dict = {}
+    tally, started = Tally(), time.time()
+    model.train()
+    while step < config.steps:
+        for batch in batches(number):
+            factor = learning_rate(step, config)
+            for group in optim.param_groups:
+                group["lr"] = group["peak"] * factor
+            per_ion, terms, _ = forward(model, batch, config.seed, step)
+            loss = per_ion.mean()
+            optim.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], config.grad_clip)
+            optim.step()
+            tally.add(per_ion.detach(), terms, batch)
+            step += 1
+
+            if step % config.eval_every == 0 or step == config.steps:
+                scores = {name: validate(model, held_out) for name, held_out in validation.items()}
+                val = next(iter(scores.values()))
+                line = {
+                    "step": step,
+                    "pass": number,
+                    "seconds": round(time.time() - started, 1),
+                    "lr_factor": round(factor, 4),
+                    "train": tally.report(),
+                    **scores,
+                }
+                if model.heads is not None:
+                    line["gates"] = model.heads.gates()
+                with log_path.open("a") as file:
+                    file.write(json.dumps(line) + "\n")
+                log(
+                    f"[fit] step {step:>7,}  train {line['train']['loss']:.4f}  val {val['loss']:.4f}  "
+                    f"cation {val['cation_loss']:.4f}  anion {val['anion_loss']:.4f}  {line['seconds']:.0f} s"
+                )
+                tally = Tally()
+                if val["loss"] < best:
+                    best, stale = val["loss"], 0
+                    save_checkpoint(folder, config, model.state_dict(), step=step, val=val, **recorded)
+                else:
+                    stale += 1
+                if config.patience and stale >= config.patience:
+                    log(f"[fit] no better validation loss in {stale} evaluations; stopping at step {step:,}")
+                    step = config.steps
+            if step >= config.steps:
+                break
+        number += 1
+    return {**line, "best_val_loss": best, "trained_parameters": trained}
