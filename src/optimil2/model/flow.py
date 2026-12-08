@@ -145,3 +145,13 @@ def corrupt(batch: Batch, time: Tensor, config: Config, seed: int, draw: int) ->
     atoms = batch.atoms.masked_fill(hide_atom & mask, config.num_atom_classes)
     bonds = batch.bonds.masked_fill(hide_bond & real, config.num_bond_classes)
     return State(atoms, bonds, batch.size, batch.sign, batch.partner, time)
+
+
+def hide(state: State, which: Tensor, config: Config) -> State:
+    """The state with every label of the ions `which` (M,) hidden: known size, nothing else."""
+    slots = torch.arange(state.atoms.shape[1], device=state.atoms.device)
+    mask = state.mask
+    real = mask[:, :, None] & mask[:, None, :] & (slots[:, None] != slots[None, :])
+    atoms = state.atoms.masked_fill(which[:, None] & mask, config.num_atom_classes)
+    bonds = state.bonds.masked_fill(which[:, None, None] & real, config.num_bond_classes)
+    return State(atoms, bonds, state.size, state.sign, state.partner, state.time.masked_fill(which, 0.0))
