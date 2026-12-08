@@ -52,8 +52,10 @@ class Config:
     width: int = 128  # size of an atom vector
     pair_width: int = 32  # size of an atom-pair vector
     clock_inputs: bool = False  # feed each ion's noise level to the network; off because masking makes it redundant
-    tree_feature: bool = False  # feed the spanning-tree inclusion value of each hidden bond
-    walk_steps: int = 0  # feed how the revealed bonds join each atom pair, as walks of up to this many bonds
+    # The next two tell a pair of atoms how the revealed bonds connect them. On by default: measured on
+    # the single-ion backbone they raise valid salts from 709 to 815 per 1,000 draws (docs/model_results.md).
+    tree_feature: bool = True  # feed the spanning-tree inclusion value of each hidden bond
+    walk_steps: int = 12  # feed how the revealed bonds join each atom pair, as walks of up to this many bonds; 0 is off
     pair_pooling: bool = False  # atoms also read the mean and the maximum of their pair vectors in every layer
 
     # ---- ion heads: what is added on top of a pretrained backbone ----
