@@ -66,6 +66,7 @@ from optimil2.data.build.il_molecules import COLLECTED_ILS, MoleculeConfig, load
 from optimil2.data.ions import OTHER, PROTONATED, anion_class, cation_class
 from optimil2.data.process.pubchem import INVENTORY
 from optimil2.data.molgraph import skeleton_key
+from optimil2.data.raw.download import sha256_of
 from optimil2.data.publish import published_directory
 from optimil2.paths import PROCESS_PUBCHEM, display
 
@@ -280,6 +281,7 @@ def filter_ions(
         "strictness": {"level": rule.level, "name": rule.name, **{k: getattr(rule, k) for k in ("counterion_anions_only", "il_like_only")}},
         "exclude_validation_cations": not keep_val_ions,
         "molecule_config": vars(config),
+        "il_catalogue_sha256": sha256_of(source),
         "similarity_threshold": similarity if rule.il_like_only else None,
         "real_ils": {
             "source": display(source),

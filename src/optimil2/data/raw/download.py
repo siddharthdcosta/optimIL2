@@ -1,12 +1,8 @@
-"""Shared helpers for downloading raw data files.
-
-`download_file` is for one large file fetched once. `fetch_json` is for APIs
-queried many times (NIST ILThermo, PubChem's PUG REST), and carries the
-retries, the pause between calls and the client name those need.
-"""
+"""Archive source downloads with retry handling, checksums and URL manifests."""
 
 import fcntl
 import hashlib
+import http.client
 import json
 import subprocess
 import time
@@ -28,12 +24,8 @@ class FetchError(RuntimeError):
     """A request that failed after every retry."""
 
 
-def fetch_bytes(url: str, timeout: float = 60, retries: int = len(RETRY_PAUSES), accept_404: bool = False) -> bytes | None:
-    """GET a URL, retrying on transient failures. None for a 404 when accept_404.
-
-    404 is an ordinary answer for some lookups ("this name is not in PubChem"),
-    which is why it can be opted into rather than raised.
-    """
+def fetch_bytes(url: str, timeout: float = 60, retries: int = len(RETRY_PAUSES)) -> bytes:
+    """GET one NIST response with bounded retries for interrupted or transient requests."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
     last: Exception | None = None
     for attempt in range(retries + 1):
@@ -41,31 +33,14 @@ def fetch_bytes(url: str, timeout: float = 60, retries: int = len(RETRY_PAUSES),
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
-            if error.code == 404 and accept_404:
-                return None
             last = error
             if error.code < 500 and error.code != 429:
                 break  # a client error will not fix itself
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+        except (urllib.error.URLError, http.client.IncompleteRead, TimeoutError, ConnectionError) as error:
             last = error
         if attempt < retries:
             time.sleep(RETRY_PAUSES[min(attempt, len(RETRY_PAUSES) - 1)])
     raise FetchError(f"{url} failed: {last}")
-
-
-def fetch_json(url: str, timeout: float = 60, retries: int = len(RETRY_PAUSES), accept_404: bool = False) -> dict | list | None:
-    """GET a URL and parse the JSON. None for an accepted 404.
-
-    Raises FetchError when the answer is not JSON at all, which is how a
-    proxy challenge page or an HTML error page shows up.
-    """
-    raw = fetch_bytes(url, timeout=timeout, retries=retries, accept_404=accept_404)
-    if raw is None:
-        return None
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError as error:
-        raise FetchError(f"{url} did not return JSON ({error}); first bytes: {raw[:200]!r}") from error
 
 
 def sha256_of(path: Path) -> str:
@@ -87,9 +62,13 @@ def download_file(url: str, dest: Path, expected: str | None = None) -> bool:
             return False
         partial = dest.with_name(dest.name + ".part")
         # Use a byte range only against the same remote version.
-        headers = urllib.request.Request(url, method="HEAD")
-        with urllib.request.urlopen(headers, timeout=60) as head:
-            validator = head.headers.get("ETag") or head.headers.get("Last-Modified")
+        headers = subprocess.check_output(["curl", "--fail", "--silent", "--show-error", "--location",
+                                           "--retry", "3", "--max-time", "120", "--head", url])
+        # Validators are case-sensitive, including the opaque ETag. Preserve the value.
+        last_header = headers.strip().split(b"\r\n\r\n")[-1]
+        fields = [line.split(b":", 1) for line in last_header.splitlines() if b":" in line]
+        metadata = {k.lower(): v.strip() for k, v in fields}
+        validator = (metadata.get(b"etag") or metadata.get(b"last-modified") or b"").decode("latin-1")
         tag = partial.with_suffix(partial.suffix + ".version")
         if not validator or not tag.exists() or tag.read_text() != validator:
             partial.unlink(missing_ok=True)
@@ -99,12 +78,19 @@ def download_file(url: str, dest: Path, expected: str | None = None) -> bool:
                "--speed-time", "120", "--output", str(partial)]
         if validator and partial.exists():
             cmd += ["--continue-at", "-", "--header", "If-Range: " + validator]
-        subprocess.run([*cmd, url], check=True)
+        result = subprocess.run([*cmd, url])
+        if result.returncode == 33 and "--continue-at" in cmd:
+            # The origin ignored the requested range or changed since the HEAD request.
+            subprocess.run([*cmd[:cmd.index("--continue-at")], url], check=True)
+        else:
+            result.check_returncode()
         if expected and sha256_of(partial) != expected:
             partial.unlink()
             raise FetchError(f"Checksum mismatch for {url}")
         if dest.name.endswith(".gz"):
-            subprocess.run(["gzip", "-t", str(partial)], check=True)
+            if subprocess.run(["gzip", "-t", str(partial)]).returncode:
+                partial.unlink()
+                raise FetchError(f"Invalid compressed download from {url}")
         partial.replace(dest)
         tag.unlink(missing_ok=True)
         return True
@@ -127,6 +113,11 @@ def write_manifest(folder: Path, source: str, files: dict[str, str]) -> None:
             for name, url in files.items()
         },
     }
+    path = folder / "manifest.json"
+    if path.exists():
+        previous = json.loads(path.read_text())
+        if previous.get("files") == manifest["files"] and previous.get("source") == source:
+            return
     with NamedTemporaryFile("w", dir=folder, delete=False) as stage:
         json.dump(manifest, stage, indent=2)
-    Path(stage.name).replace(folder / "manifest.json")
+    Path(stage.name).replace(path)

@@ -65,6 +65,11 @@ def download_ilthermo(out: Path = RAW_IL, delay=0.5, limit=0):
             rows = [dict(zip(index["header"], r)) for r in index["res"]]
             if len(rows) != index["cnt"] or len({r["setid"] for r in rows}) != len(rows):
                 raise FetchError(f"Incomplete {size}-component index")
+            scope = ("pure ionic liquids", "binary mixtures", "ternary mixtures")[size - 1]
+            totals = re.search(rf"Data points \({scope}\):\s*</th>\s*<td>([\d,]+)", status, re.I)
+            indexed_points = sum(int(r["np"]) for r in rows)
+            if not totals or indexed_points != int(totals[1].replace(",", "")):
+                raise FetchError(f"Incomplete {scope} index: {indexed_points} points")
             selected = rows[:limit] if limit else rows
             for r in selected:
                 record = response(db, f"{BASE}/ilset?set={r['setid']}", delay)

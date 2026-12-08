@@ -160,6 +160,10 @@ def write_structures(stage, compounds, cutoff, override_path):
     pairs = defaultdict(list)
     melting = defaultdict(set)
     statuses = Counter()
+    drawings = defaultdict(set)
+    for (source, release, gid), comp in compounds.items():
+        if source == "nist":
+            drawings[comp.name].add(f"{ilthermo.BASE}/ilimage?key={gid}")
     with (stage / "compounds.csv").open("w", newline="") as catalog, (stage / "structure_review.csv").open("w", newline="") as issues:
         writer, review = csv.writer(catalog), csv.writer(issues)
         header = ["source", "release", "compound_id", "name", "formula", "status"]
@@ -176,7 +180,7 @@ def write_structures(stage, compounds, cutoff, override_path):
                 pairs[ions].append(key)
                 melting[ions].update(comp.melting)
             if status == "disagreement":
-                drawing = f"{ilthermo.BASE}/ilimage?key={key[2]}" if key[0] == "nist" else ""
+                drawing = " ".join(sorted(drawings[comp.name]))
                 review.writerow([*common, json.dumps(cemp_smiles), opsin_status, generated, drawing])
     def write_pairs(path, selected):
         with path.open("w", newline="") as f:

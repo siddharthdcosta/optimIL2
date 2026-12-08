@@ -68,6 +68,7 @@ from optimil2.data.process.filtration import PUBCHEM_IONS_DIR, strictness
 from optimil2.data.build.il_graphs import derive_vocab
 from optimil2.data.build.il_molecules import COLLECTED_ILS, SPLITS, MoleculeConfig, load_molecules
 from optimil2.data.molgraph import BOND_TYPES, AtomClass, Rejected, Vocab, encode, read_ion
+from optimil2.data.raw.download import sha256_of
 from optimil2.data.publish import published_directory
 from optimil2.paths import BUILD_DATA, display
 
@@ -165,6 +166,8 @@ def build_ion_graphs(
         processes = processes or int(os.environ.get("SLURM_CPUS_PER_TASK") or max(1, (os.cpu_count() or 2) - 1))
 
         filter_summary = json.loads((ions / "summary.json").read_text())
+        if filter_summary.get("il_catalogue_sha256") != sha256_of(il_source):
+            raise ValueError("IL catalogue changed. Rerun filter_ions.py before building ion graphs.")
         if filter_summary["molecule_config"] != vars(config):
             raise ValueError("The ion builder and filter must use the same IL split and geometry settings")
         rows = [
