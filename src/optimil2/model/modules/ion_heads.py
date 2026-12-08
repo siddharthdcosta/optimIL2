@@ -68,3 +68,60 @@ class Adapter(nn.Module):
 
     def forward(self, x: Tensor) -> Tensor:
         return self.up(nn.functional.gelu(self.down(x)))
+
+
+class Inbound(nn.Module):
+    """The exchange into the ions of one sign, in one layer: partner atoms in, one message per atom out."""
+
+    def __init__(self, config: Config):
+        super().__init__()
+        width, inner = config.width, config.exchange_width
+        self.mode, self.pool = config.exchange, config.exchange_pool
+        self.gate = nn.Parameter(torch.zeros(()))
+        slots = {"none": 1, "vector": 1, "four": FOUR, "atoms": 1}[self.mode]
+        self.nobody = nn.Parameter(torch.randn(slots, width) * 0.02)  # stands in for an absent partner
+        if self.mode in ("none", "vector"):
+            self.project = nn.Linear(width, width)
+        else:
+            self.query, self.key, self.value = (nn.Linear(width, inner) for _ in range(3))
+            self.project = nn.Linear(inner, width)
+        if self.mode == "four" or (self.mode == "vector" and self.pool == "attention"):
+            self.seeds = nn.Parameter(torch.randn(slots, width) * 0.02)  # one learned question per pooled vector
+
+    def summarise(self, partner: Tensor, mask: Tensor) -> Tensor:
+        """(M, slots, width): the partner's real atoms pooled into one vector per learned question, or their mean."""
+        if self.mode == "vector" and self.pool == "mean":
+            real = mask[:, :, None].to(partner.dtype)
+            return ((partner * real).sum(1) / real.sum(1).clamp(min=1))[:, None, :]
+        scores = partner @ self.seeds.T / math.sqrt(partner.shape[-1])  # (M, N, slots)
+        weights = scores.masked_fill(~mask[:, :, None], float("-inf")).softmax(1)
+        return weights.transpose(1, 2) @ partner
+
+    def attend(self, x: Tensor, memory: Tensor, mask: Tensor | None) -> Tensor:
+        """Single-head attention from every atom of x over the rows of `memory`."""
+        scores = self.query(x) @ self.key(memory).transpose(1, 2) / math.sqrt(self.query.out_features)
+        if mask is not None:
+            scores = scores.masked_fill(~mask[:, None, :], float("-inf"))
+        return scores.softmax(-1) @ self.value(memory)
+
+    def forward(self, x: Tensor, partner: Tensor, mask: Tensor, present: Tensor) -> Tensor:
+        """The gated message for every atom of x.
+
+        partner (M, N, width) and mask (M, N) are the atoms of each ion's
+        partner and which of them are real; `present` (M,) says whether the
+        ion has a partner at all.
+        """
+        there = present[:, None, None]
+        if self.mode == "none":
+            message = self.project(self.nobody)[None].expand(len(x), -1, -1)
+        elif self.mode == "vector":
+            message = self.project(torch.where(there, self.summarise(partner, mask), self.nobody))
+        elif self.mode == "four":
+            message = self.project(self.attend(x, torch.where(there, self.summarise(partner, mask), self.nobody), None))
+        else:
+            # An absent partner is one "nobody" atom, so the attention always has something to read.
+            alone = torch.zeros_like(mask)
+            alone[:, 0] = True
+            partner = torch.where(there, partner, self.nobody.expand(len(x), partner.shape[1], -1))
+            message = self.project(self.attend(x, partner, torch.where(present[:, None], mask, alone)))
+        return torch.tanh(self.gate) * message
