@@ -1,0 +1,30 @@
+# Sherlock-only dependency versions. NOT a second source of truth:
+# pyproject.toml stays authoritative, and 00_env.sbatch installs the project
+# itself with --no-deps so these versions are what actually get used here.
+#
+# Why this file exists. Sherlock's login and compute nodes run CentOS 7.9 with
+# glibc 2.17, so the newest wheel tag pip can use is manylinux_2_17. Modern
+# numpy, torch and rdkit publish Linux wheels only for manylinux_2_28, so pip
+# falls back to building them from source, and that fails: the system
+# assembler is too old for the AVX-512 CET instructions numpy emits
+#   ../numpy/_core/src/umath/svml/.../svml_z0_tanh_d_ha.s: Error: no such
+#   instruction: `endbr64'
+#
+# These are the newest releases of each package that still publish a cp312
+# manylinux_2_17 wheel, with one hard constraint between them: rdkit 2024.3.2
+# declares numpy<2.0, so numpy is held at the last 1.x. Checked 2026-12-07.
+#
+#   package          pyproject.toml asks   newest installable here
+#   numpy            >=2.5                 1.26.4  (rdkit caps it below 2.0)
+#   torch            >=2.15                2.5.1
+#   rdkit            >=2026.9              2024.3.2
+#   torch_geometric  >=2.8                 2.8.1   (satisfies the pin)
+#
+# The data pipeline needs only numpy, rdkit and torch.save, all of which work
+# at these versions, and the repo uses no numpy-2-only API. Training later may
+# want newer torch than CentOS 7 allows; the route for that is an Apptainer
+# container with a modern base image, not this file.
+numpy==1.26.4
+rdkit==2024.3.2
+torch==2.5.1
+torch_geometric==2.8.1

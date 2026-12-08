@@ -27,7 +27,7 @@ FOLDERS = [
     DATA,
     RAW_DATA,
     RAW_IL,  # NIST ILThermo source records
-    RAW_PUBCHEM,  # CID-SMILES.gz and PubChem name lookups
+    RAW_PUBCHEM,  # bulk CID-SMILES.gz and manifest
     PROCESS_DATA,
     PROCESS_IL,
     PROCESS_PUBCHEM,

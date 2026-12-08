@@ -55,7 +55,7 @@ ANIONS = [
 
 
 def fake_inventory(folder: Path) -> Path:
-    """Write the three tables raw/get_ions.py produces, for the ions above."""
+    """Write the three tables process/pubchem.py produces, for the ions above."""
     folder.mkdir(parents=True, exist_ok=True)
     rows = {}
     for smiles_list, sign, name, occurs in (
