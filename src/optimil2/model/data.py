@@ -49,3 +49,20 @@ PAD = EMPTY  # atom class of a slot beyond the ion's size
 HALIDES = ("[F-]", "[Cl-]", "[Br-]", "[I-]")
 
 
+class _Slots:
+    """Which slots and slot pairs of a batch are real. Shared by Batch and State."""
+
+    size: Tensor
+    atoms: Tensor
+
+    @property
+    def mask(self) -> Tensor:
+        """(M, N) bool: slots that hold an atom."""
+        return torch.arange(self.atoms.shape[1], device=self.size.device) < self.size[:, None]
+
+    @property
+    def pairs(self) -> Tensor:
+        """(M, N, N) bool: unordered pairs of real slots, each once (i < j)."""
+        mask = self.mask
+        upper = torch.ones(mask.shape[1], mask.shape[1], dtype=torch.bool, device=mask.device).triu(1)
+        return mask[:, :, None] & mask[:, None, :] & upper
