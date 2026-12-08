@@ -29,7 +29,7 @@ python -m pip install --upgrade pip setuptools wheel   # the venv supplies `pyth
 echo
 # Dependencies come from jobs/requirements-sherlock.txt, not from
 # pyproject.toml: CentOS 7's glibc 2.17 cannot use the manylinux_2_28 wheels
-# that pyproject's floors imply, and building them from source fails on the
+# used by newer releases, and building them from source fails on the
 # system assembler. That file explains each version. The project is then
 # installed with --no-deps so pip does not re-resolve and override them.
 echo "[env] installing the dependency versions CentOS 7 can use"

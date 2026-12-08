@@ -8,9 +8,9 @@ version = "0.1.0"
 description = "Ionic liquid generation"
 requires-python = ">=3.12"
 dependencies = [
-    "numpy>=2.5",
-    "torch>=2.15",
-    "rdkit>=2026.9",
+    "numpy>=1.26.4",
+    "torch>=2.5.1",
+    "rdkit>=2024.3.2",
     "torch_geometric>=2.8",
 ]
 
