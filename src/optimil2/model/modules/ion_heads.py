@@ -125,3 +125,41 @@ class Inbound(nn.Module):
             partner = torch.where(there, partner, self.nobody.expand(len(x), partner.shape[1], -1))
             message = self.project(self.attend(x, partner, torch.where(present[:, None], mask, alone)))
         return torch.tanh(self.gate) * message
+
+
+class IonHeads(nn.Module):
+    """Adapters in every layer and the exchange in the last few. Called by the backbone inside each layer."""
+
+    def __init__(self, config: Config):
+        super().__init__()
+        first = config.layers - config.exchange_layers
+        self.adapters = nn.ModuleList(
+            nn.ModuleList(Adapter(config.width, config.adapter_width) for _ in range(2)) for _ in range(config.layers)
+        )
+        self.exchange = nn.ModuleDict(
+            {str(layer): nn.ModuleList(Inbound(config) for _ in range(2)) for layer in range(first, config.layers)}
+        )
+
+    def forward(self, layer: int, x: Tensor, state: State) -> Tensor:
+        """x (M, N, width) with the layer's adapter added and, in an exchange layer, the partner's message."""
+        anion = (state.sign < 0)[:, None, None]
+        cation_adapter, anion_adapter = self.adapters[layer]
+        x = x + torch.where(anion, anion_adapter(x), cation_adapter(x))
+        if str(layer) in self.exchange:
+            present = state.partner >= 0
+            rows = state.partner.clamp(min=0)
+            partner, mask = x[rows], state.mask[rows]
+            into_cation, into_anion = self.exchange[str(layer)]
+            message = torch.where(
+                anion, into_anion(x, partner, mask, present), into_cation(x, partner, mask, present)
+            )
+            x = x + message
+        return x
+
+    def gates(self) -> dict[str, float]:
+        """tanh(gate) of every exchange, named by layer and receiving sign. A diagnostic, not a result."""
+        return {
+            f"layer{layer}_into_{name}": float(torch.tanh(inbound.gate.detach()))
+            for layer, pair in self.exchange.items()
+            for name, inbound in zip(("cation", "anion"), pair)
+        }
