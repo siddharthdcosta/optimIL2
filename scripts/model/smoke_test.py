@@ -422,5 +422,57 @@ def check_sampler(context: dict) -> dict:
     return out
 
 
+CHECKS = {
+    "overfit": check_overfit,
+    "equivariance": check_equivariance,
+    "no_op": check_no_op,
+    "padding": check_padding,
+    "bookkeeping": check_bookkeeping,
+    "reveal": check_reveal,
+    "round_trip": check_round_trip,
+    "charge": check_charge,
+    "sampler": check_sampler,
+}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--device", default="cpu", help="cpu is the bar every check must pass on; cuda also works")
+    parser.add_argument("--only", nargs="+", choices=list(CHECKS), help="run these checks only")
+    parser.add_argument("--overfit-steps", type=int, default=1200, help="training steps per exchange width in check 1")
+    parser.add_argument("--json", type=Path, help="also write the measured numbers to this file")
+    args = parser.parse_args()
+
+    vocab = Vocab.load(IL_GRAPHS_DIR / "vocab.json")
+    salts = load_salts(IL_GRAPHS_DIR, "train").to(args.device)
+    generator = torch.Generator().manual_seed(0)
+    few = salts.take(torch.randperm(len(salts), generator=generator)[:32])
+    context = {
+        "device": args.device,
+        "config": Config.for_vocab(vocab),
+        "salts": salts,
+        "few": few,
+        "overfit_steps": args.overfit_steps,
+    }
+    results, failed = {}, []
+    for number, (name, check) in enumerate(CHECKS.items(), start=1):
+        if args.only and name not in args.only:
+            continue
+        started = time.time()
+        try:
+            results[name] = {"passed": True, "measured": check(context)}
+        except AssertionError as error:
+            results[name] = {"passed": False, "error": str(error)}
+            failed.append(name)
+        results[name]["seconds"] = round(time.time() - started, 1)
+        print(f"[{'PASS' if results[name]['passed'] else 'FAIL'}] {number} {name}  ({results[name]['seconds']} s)")
+        print("       " + json.dumps(results[name].get("measured", results[name].get("error")), default=str))
+    if args.json:
+        args.json.write_text(json.dumps({"device": args.device, "checks": results}, indent=2, default=str) + "\n")
+    if failed:
+        raise SystemExit(f"FAILED: {', '.join(failed)}")
+    print(f"All {len(results)} checks passed on {args.device}.")
+
+
 if __name__ == "__main__":
     main()
