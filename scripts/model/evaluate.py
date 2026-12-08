@@ -40,3 +40,70 @@ def il_pairs(split: str) -> set[tuple[str, str]]:
     """(cation, anion) canonical SMILES of the ILs of one split."""
     rows = [row for row in read_table(IL_GRAPHS_DIR) if row["split"] == split]
     return {(read_ion(row["cation"]).smiles, read_ion(row["anion"]).smiles) for row in rows}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--name", required=True, help="checkpoint folder under data/model/")
+    parser.add_argument("--tag", default="", help="suffix of the output file, to keep several sampler settings apart")
+    parser.add_argument("--draws", type=int, default=1000, help="salts to generate; 0 skips generation")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--steps", type=int, default=None, help="sampler steps (default: the checkpoint's, 64)")
+    parser.add_argument("--guidance", type=float, default=1.0, help="partner-contrast guidance strength; 1 is off")
+    parser.add_argument("--constrain", action="store_true", help="hard charge-budget rule in the sampler")
+    parser.add_argument("--order", default="together", choices=["together", "cation_first", "anion_first"])
+    parser.add_argument("--reveal", default="random", choices=["random", "certain"])
+    parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument("--pretraining-ions", default="broad", help="PubChem ion build whose ions count as seen; '' for none")
+    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    args = parser.parse_args()
+
+    folder = MODEL_DIR / args.name
+    model = IonPairFlow.from_checkpoint(folder, args.device).eval()
+    training, held_out = load_salts(IL_GRAPHS_DIR, "train"), load_salts(IL_GRAPHS_DIR, "val").to(args.device)
+    batches = fixed_batches(held_out, 128)
+    result: dict = {"checkpoint": args.name, "val": validate(model, batches, draws=4), "by_time": loss_by_time(model, batches)}
+    if model.heads is not None:
+        result["partner"] = partner_information(model, held_out)
+        result["gates"] = model.heads.gates()
+
+    if args.draws:
+        sampler = {
+            "steps": args.steps,
+            "guidance": args.guidance,
+            "constrain": args.constrain,
+            "order": args.order,
+            "reveal": args.reveal,
+            "temperature": args.temperature,
+        }
+        train_pairs, val_pairs = il_pairs("train"), il_pairs("val")
+        seen: set[str] = set()
+        ions_table = ION_GRAPHS_DIR / args.pretraining_ions / "ions.csv"
+        if args.pretraining_ions and ions_table.exists():
+            with ions_table.open(newline="") as file:
+                seen = {row["smiles"] for row in csv.DictReader(file) if row["split"] == "train"}
+        started = time.time()
+        reads = generate(model, SizePrior.from_salts(training), args.draws, seed=args.seed, **sampler)
+        result["sampler"] = {**sampler, "steps": args.steps or model.config.sample_steps, "seconds": round(time.time() - started, 1)}
+        result["generated"] = score_salts(reads, train_pairs, seen)
+
+        train_cations, train_anions = {c for c, _ in train_pairs}, {a for _, a in train_pairs}
+        new_cations = {c for c, _ in val_pairs} - train_cations
+        new_anions = {a for _, a in val_pairs} - train_anions
+        made_cations = {cation for (cation, _), _ in reads if cation is not None}
+        made_anions = {anion for _, (anion, _) in reads if anion is not None}
+        made_salts = {(c, a) for (c, _), (a, _) in reads if c is not None and a is not None}
+        result["held_out_found"] = {
+            "cations": len(made_cations & new_cations),
+            "of_cations": len(new_cations),
+            "anions": len(made_anions & new_anions),
+            "of_anions": len(new_anions),
+            "salts": len(made_salts & (val_pairs - train_pairs)),
+            "of_salts": len(val_pairs - train_pairs),
+        }
+        result["examples"] = [f"{c}.{a}" for c, a in sorted(made_salts)[:: max(1, len(made_salts) // 12)]][:12]
+
+    out = folder / f"eval{'_' + args.tag if args.tag else ''}.json"
+    out.write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result, indent=2))
+    print(f"Saved to {out}")
