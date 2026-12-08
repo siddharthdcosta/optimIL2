@@ -164,5 +164,30 @@ def check_equivariance(context: dict) -> dict:
     return out
 
 
+def check_no_op(context: dict) -> dict:
+    """3. A backbone with freshly created ion heads computes exactly what the backbone alone computes."""
+    device, salts = context["device"], context["salts"]
+    config = context["config"].replace(**SMALL)
+    torch.manual_seed(0)
+    plain = IonPairFlow(config).to(device).eval()
+    batch = join(salts.batch(torch.arange(16)), salts.lone().batch(torch.arange(8)))
+    state = masked(batch, config)
+    out = {}
+    with torch.no_grad():
+        atoms, bonds = plain(state)
+        for mode in EXCHANGES:
+            model = IonPairFlow(config.replace(ion_heads=True, exchange=mode)).to(device).eval()
+            model.load(plain.state_dict())
+            atoms_heads, bonds_heads = model(state)
+            real = batch.mask
+            gap = max(
+                float((atoms_heads - atoms)[..., 1:][real].abs().max()),
+                float((bonds_heads - bonds)[real[:, :, None] & real[:, None, :]].abs().max()),
+            )
+            out[mode] = {"largest_logit_difference": gap, "gates": sorted(set(model.heads.gates().values()))}
+            assert gap == 0.0, f"{mode}: fresh heads changed the output by {gap}"
+    return out
+
+
 if __name__ == "__main__":
     main()
