@@ -131,3 +131,23 @@ class Ions:
         size = self.size[rows]
         width = int(size.max())
         return self.atoms[rows, :width].long(), self.bonds[rows, :width, :width].long(), size, self.sign[rows].long()
+
+
+class LoneIons:
+    """Single ions as a training source. Every ion is on its own: no partner, no exchange."""
+
+    def __init__(self, ions: Ions, key_offset: int = 0):
+        self.ions = ions
+        self.key_offset = key_offset  # keeps keys apart when two sources feed one batch
+
+    def __len__(self) -> int:
+        return len(self.ions)
+
+    @property
+    def sizes(self) -> Tensor:
+        return self.ions.size
+
+    def batch(self, rows: Tensor) -> Batch:
+        rows = rows.to(self.ions.sign.device)
+        atoms, bonds, size, sign = self.ions.gather(rows)
+        return Batch(atoms, bonds, size, sign, torch.full_like(rows, -1), 2 * rows + self.key_offset)
