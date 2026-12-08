@@ -407,3 +407,27 @@ def blank(sizes: Tensor, sign: Tensor, partner: Tensor) -> Batch:
     atoms = torch.zeros(len(sizes), width, dtype=torch.long, device=sizes.device)
     bonds = torch.zeros(len(sizes), width, width, dtype=torch.long, device=sizes.device)
     return Batch(atoms, bonds, sizes, sign, partner, torch.arange(len(sizes), device=sizes.device))
+
+
+def read_out(atoms: Tensor, bonds: Tensor, sign: Tensor, vocab: Vocab) -> list[tuple[str | None, str]]:
+    """Each row as (canonical SMILES, "ok") if it is a valid ion of its sign, else (None, what is wrong with it).
+
+    The reasons, tested in this order: "valence" (RDKit rejects the graph,
+    nearly always an atom with too many bonds), "pieces" (more than one
+    connected component), "charge" (the formal charges do not sum to the
+    ion's sign), "radical" (an atom is left with an unpaired electron).
+    """
+    out: list[tuple[str | None, str]] = []
+    for row_atoms, row_bonds, row_sign in zip(atoms.cpu().numpy(), bonds.cpu().numpy(), sign.tolist()):
+        mol = decode_graph(row_atoms, row_bonds, vocab)
+        if mol is None:
+            out.append((None, "valence"))
+        elif len(Chem.GetMolFrags(mol)) != 1:
+            out.append((None, "pieces"))
+        elif Chem.GetFormalCharge(mol) != row_sign:
+            out.append((None, "charge"))
+        elif any(atom.GetNumRadicalElectrons() for atom in mol.GetAtoms()):
+            out.append((None, "radical"))
+        else:
+            out.append((ion_from_mol(mol).smiles, "ok"))
+    return out
