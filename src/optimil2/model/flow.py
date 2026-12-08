@@ -107,3 +107,16 @@ def _mix(x: Tensor) -> Tensor:
     x = (x ^ ((x >> 30) & 0x3FFFFFFFF)) * -4658895280553007687  # 0xBF58476D1CE4E5B9 as a signed integer
     x = (x ^ ((x >> 27) & 0x1FFFFFFFFF)) * -7723592293110705685  # 0x94D049BB133111EB
     return x ^ ((x >> 31) & 0x1FFFFFFFF)
+
+
+def keyed_uniform(seed: int, key: Tensor, draw: int, stream: int, position: Tensor) -> Tensor:
+    """Uniform numbers in [0, 1) that depend only on (seed, key, draw, stream, position).
+
+    key is (M,), one per ion; position is any integer tensor naming the
+    labels of one ion. Returns (M, *position.shape).
+    """
+    base = _mix(key * -7046029254386353131 + seed)  # 0x9E3779B97F4A7C15
+    base = _mix(base ^ (draw * 1_000_003 + stream))
+    shape = (len(key), *([1] * position.dim()))
+    bits = _mix(base.view(shape) + position.to(key.device) * -7046029254386353131)
+    return ((bits >> 40) & 0xFFFFFF).float() / (1 << 24)
