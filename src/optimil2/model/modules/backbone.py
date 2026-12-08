@@ -236,3 +236,43 @@ class StateEmbedding(nn.Module):
             walks, returns = walk_features(state.bonds, mask, self.bond_mask, self.walk_steps)
             x, e = x + self.returns(returns), e + self.walks(walks)
         return x, e
+
+
+class Layer(nn.Module):
+    """One round: atoms attend to the atoms of their ion, then every pair reads its two atoms."""
+
+    def __init__(self, config: Config):
+        super().__init__()
+        width, pair_width = config.width, config.pair_width
+        self.heads = config.heads
+        self.norm_attend = nn.LayerNorm(width)
+        self.query_key_value = nn.Linear(width, 3 * width)
+        self.bias = nn.Linear(pair_width, config.heads)
+        self.attended = nn.Linear(width, width)
+        self.atom_ff = nn.Sequential(
+            nn.LayerNorm(width), nn.Linear(width, 2 * width), nn.GELU(), nn.Linear(2 * width, width)
+        )
+        self.norm_read = nn.LayerNorm(width)
+        self.to_pair = nn.Linear(width, pair_width)
+        self.norm_pair = nn.LayerNorm(pair_width)
+        self.pair_ff = nn.Sequential(
+            nn.Linear(3 * pair_width, 2 * pair_width), nn.GELU(), nn.Linear(2 * pair_width, pair_width)
+        )
+
+    def update_atoms(self, x: Tensor, e: Tensor, mask: Tensor) -> Tensor:
+        """Attention within the ion, each score shifted by a number read from the pair vector; then feed-forward."""
+        count, slots, width = x.shape
+        parts = self.query_key_value(self.norm_attend(x)).view(count, slots, 3, self.heads, width // self.heads)
+        query, key, value = parts.permute(2, 0, 3, 1, 4)  # each (M, heads, N, width / heads)
+        bias = self.bias(e).permute(0, 3, 1, 2)  # (M, heads, N, N): from query atom i to key atom j
+        bias = bias.masked_fill(~mask[:, None, None, :], float("-inf"))  # PAD slots are never attended to
+        attended = F.scaled_dot_product_attention(query, key, value, attn_mask=bias.to(query.dtype))
+        x = x + self.attended(attended.transpose(1, 2).reshape(count, slots, width))
+        return x + self.atom_ff(x)
+
+    def update_pairs(self, x: Tensor, e: Tensor) -> Tensor:
+        """Each pair reads its old vector, the sum of its two atoms and their absolute difference."""
+        atoms = self.to_pair(self.norm_read(x))
+        total = atoms[:, :, None] + atoms[:, None, :]
+        gap = (atoms[:, :, None] - atoms[:, None, :]).abs()
+        return e + self.pair_ff(torch.cat([self.norm_pair(e), total, gap], -1))
