@@ -60,3 +60,21 @@ def errors(predicted: Tensor, kelvin: Tensor) -> dict[str, float]:
     gap = predicted - kelvin
     explained = 1 - gap.square().sum() / (kelvin - kelvin.mean()).square().sum()
     return {"mae": float(gap.abs().mean()), "rmse": float(gap.square().mean().sqrt()), "r2": float(explained)}
+
+
+def fit_member(member: torch.nn.Module, inputs: Tensor, target: Tensor, settings: dict, seed: int) -> None:
+    """Train one member on a bootstrap resample of (inputs, target), both already standardised."""
+    generator = torch.Generator().manual_seed(seed)
+    rows = torch.randint(len(inputs), (len(inputs),), generator=generator).to(inputs.device)
+    inputs, target = inputs[rows], target[rows]
+    optim = torch.optim.AdamW(member.parameters(), lr=settings["lr"], weight_decay=settings["weight_decay"])
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optim, settings["epochs"])
+    member.train()
+    for _ in range(settings["epochs"]):
+        order = torch.randperm(len(inputs), generator=generator).to(inputs.device)
+        for chunk in order.split(64):
+            loss = torch.nn.functional.smooth_l1_loss(member(inputs[chunk])[:, 0], target[chunk])
+            optim.zero_grad(set_to_none=True)
+            loss.backward()
+            optim.step()
+        schedule.step()
