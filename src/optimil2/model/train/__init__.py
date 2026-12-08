@@ -114,3 +114,35 @@ def validate(model: IonPairFlow, batches: list[Batch], draws: int = 2) -> dict[s
             tally.add(per_ion, terms, batch)
     model.train(was_training)
     return tally.report()
+
+
+@torch.no_grad()
+def loss_by_time(
+    model: IonPairFlow, batches: list[Batch], times: tuple[float, ...] = (0.1, 0.3, 0.5, 0.7, 0.9, 0.97)
+) -> dict[str, dict[str, float]]:
+    """Cross-entropy per hidden label with every ion at the same time, for each of `times`.
+
+    The training loss averages over all times, and most of it comes from
+    early ones, where little is visible and no model can say much. Whether a
+    sample ends as a valid ion is decided late, when a few labels are left
+    and the visible ones nearly determine them. Two models can have the same
+    validation loss and differ several-fold at time 0.9; this is the table
+    that shows it. Masks are fixed, as in `validate`.
+    """
+    config = model.config
+    was_training = model.training
+    model.eval()
+    out = {}
+    for index, share in enumerate(times):
+        tally = Tally()
+        for batch in batches:
+            time = torch.full((len(batch),), share, device=batch.atoms.device)
+            state = corrupt(batch, time, config, VALIDATION_SEED, 1_000 + index)
+            with torch.autocast(batch.atoms.device.type, dtype=torch.bfloat16, enabled=config.amp and batch.atoms.is_cuda):
+                logits = model(state)
+            terms = score(logits, batch, state, config)
+            tally.add(objective(terms, batch, config), terms, batch)
+        report = tally.report()
+        out[f"{share:g}"] = {name: value for name, value in report.items() if "nats_per_label" in name or "bond_" in name}
+    model.train(was_training)
+    return out
