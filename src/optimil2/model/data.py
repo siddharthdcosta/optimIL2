@@ -1,0 +1,51 @@
+"""Salts as two padded ion blocks: the tensors that move between the data, the flow and the network.
+
+A salt is a cation block and an anion block. A block is one ion as a dense
+heavy-atom graph: an atom class per slot and a bond class per pair of slots
+inside the block. There are no labels between blocks, so a pair of ions is
+stored as two rows of the same tensors, linked by `partner`:
+
+    atoms    (M, N)      atom class of each slot, PAD beyond the ion's size
+    bonds    (M, N, N)   bond class of each slot pair, symmetric
+    size     (M,)        heavy atoms of the ion
+    sign     (M,)        +1 for a cation, -1 for an anion
+    partner  (M,)        row of the salt's other ion, or -1 for an ion on its own
+
+M counts ions, not salts: a batch of B salts has M = 2B rows, cation then
+anion, and a batch of lone ions has M = B. The network treats every row as
+its own sequence, which is what makes attention block-diagonal, and reads
+`partner` only inside the exchange (modules/ion_heads.py).
+
+Decisions:
+- PAD is a batching device only. N is the largest ion of the batch, not a
+  fixed width, so a batch of small ions costs what small ions cost. PAD
+  slots are excluded from attention, losses and counts, and are never
+  predicted: the size of an ion is drawn before sampling starts.
+- Ions are stored once each. `Salts` holds a table of distinct ions and two
+  index lists, so the real ILs (a few thousand ions in thousands of pairs)
+  can be sampled per pair or per distinct ion from the same tensors.
+- Batches group ions of similar size. The cost of a batch grows with N
+  squared, and PubChem ions run from 1 to 38 heavy atoms. The grouping is a
+  function of the seed alone, so every model compared sees the same batches.
+"""
+
+import csv
+import gzip
+import multiprocessing
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+from rdkit import Chem, RDLogger
+from torch import Tensor
+
+from optimil2.data.build.il_molecules import read_table
+from optimil2.data.molgraph import EMPTY, Rejected, Vocab, encode, ion_from_mol, read_ion
+from optimil2.data.molgraph import decode as decode_graph
+
+PAD = EMPTY  # atom class of a slot beyond the ion's size
+HALIDES = ("[F-]", "[Cl-]", "[Br-]", "[I-]")
+
+
