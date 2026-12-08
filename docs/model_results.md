@@ -4,8 +4,8 @@ Results of the model in `src/optimil2/model/`, written as they arrive. Every num
 **measured** on this machine (one RTX PRO 4500, 32 GB) unless a line says otherwise. Counts of
 generated molecules are per 1,000 draws. One draw is one salt: a cation and an anion.
 
-Last updated: 2026-12-08 22:00 UTC. Phase 1 (six backbone variants) is still training; rows
-marked *running* are intermediate checkpoints.
+Last updated: 2026-12-08 23:10 UTC. Five of seven backbone variants are finished; the exchange
+ladder (phases 2 and 3) is training. Rows marked *running* are not final.
 
 ## Where things stand
 
@@ -14,8 +14,8 @@ marked *running* are intermediate checkpoints.
 | Does the code work end to end? | Yes. Checks 2-8 of the smoke test pass on the full data; the overfit and sampler checks pass with the caveats below. All three training phases, the melting-point scorer, `evaluate.py` and `sample.py` have run. |
 | Does the loss go down? | Yes, in every phase run so far (tables below). |
 | Does the exchange carry partner information? | Yes on 32 memorised salts: a shuffled partner costs 4.0-4.7 nats per ion for `vector`, `four` and `atoms`, 0 for `none`. Not yet measured on the full data. |
-| Are the samples valid molecules? | Partly. A single-ion backbone a quarter of the way through training gives 610 valid salts per 1,000 at 64 sampler steps and 682 at 256. The failures are ions left in several pieces and atoms over their valence. |
-| What limits it? | The network could not tell how far apart two atoms are in the revealed graph. Adding that as an input (`--walk-steps 12`) is the largest single gain measured so far. |
+| Are the samples valid molecules? | Mostly. The best single-ion backbone gives 736 valid salts per 1,000 draws at 64 sampler steps and 815 at 256 (both ions valid; about 90% of single ions). The failures are ions left in several pieces and atoms over their valence. |
+| What limits it? | The network could not tell how the revealed bonds connect two atoms. Two inputs that say so (`--walk-steps 12`, `--tree-feature`) raise valid salts from 709 to 815 per 1,000. A clock input does nothing. |
 
 ## Data used
 
@@ -100,8 +100,8 @@ Two inputs fix this, both computed from the revealed bonds at every call and bot
   tree of the still-possible graph uses it. It is 1 for the last possible link between two
   fragments.
 
-Both cut the late-time error by a factor of five to six on one molecule. Whether they do so on
-real data is what phase 1 measures.
+Both cut the late-time error by a factor of five to six on one molecule. Phase 1 measures them
+on real data.
 
 ## Phase 1: backbone on single PubChem ions
 
@@ -116,38 +116,62 @@ real data is what phase 1 measures.
 All later phase-1 runs use 1e-3, cosine decay, 500 warmup steps, batch 256, equal numbers of
 cations and anions per pass.
 
-### Backbone variants (full data, 60,000 steps each) — *running*
+### Backbone variants (full data, 60,000 steps each)
 
-Six runs with the same seed and data, differing in one setting each:
+Runs with the same seed and data, differing in one setting each. Each has about 0.65 million
+parameters (8 layers: 1.3 million) and took 85-100 minutes with six sharing the GPU.
 
-| Run | Setting | Step | Validation loss (PubChem held out) |
-|---|---|---|---|
-| `lone_base` | default | 26,000 | 0.6245 |
-| `lone_walk` | `--walk-steps 12` | 26,000 | 0.6235 |
-| `lone_tree` | `--tree-feature` | 24,000 | 0.6253 |
-| `lone_walk_tree` | both | 20,000 | 0.6247 |
-| `lone_clock` | `--clock-inputs` | 28,000 | 0.6244 |
-| `lone_8x8` | `--layers 8 --heads 8` | 16,000 | 0.6244 |
+Validation loss is on held-out PubChem ions. "IL ions" is the same loss on the ions of the
+real training ILs, which this phase never trains on. The generation columns are per 1,000
+draws with sizes drawn from the training ILs; a salt is valid when both of its ions are.
 
-The loss averaged over times separates these variants by 0.002 at most. It is dominated by
-early times, where nothing can be predicted. The variants differ in what they generate.
-
-Both snapshots below are the checkpoint of step 14,000 (a quarter of the run), 1,000 draws,
-sizes drawn from the training ILs, same seed:
-
-| Checkpoint | Sampler steps | Valid cations | Valid anions | Valid salts | Cations in pieces | Cations over valence |
+| Run | Setting | Val loss | IL ions | Bond error at 0.9 / 0.97 revealed | Valid salts, 64 steps | Valid salts, 256 steps |
 |---|---|---|---|---|---|---|
-| default | 64 | 686 | 762 | 522 | 212 | 93 |
-| default | 256 | 748 | 759 | 570 | 199 | 49 |
-| walk features | 64 | 752 | 815 | 610 | 163 | 78 |
-| walk features | 256 | 802 | 841 | 682 | 161 | 29 |
+| `lone_base` | default | 0.6198 | 0.7048 | 0.132 / 0.082 | 646 | 709 |
+| `lone_clock` | `--clock-inputs` | 0.6199 | 0.7044 | 0.133 / 0.079 | 656 | 715 |
+| `lone_walk` | `--walk-steps 12` | 0.6186 | 0.7044 | 0.121 / 0.062 | 697 | 779 |
+| `lone_tree` | `--tree-feature` | 0.6198 | 0.7056 | 0.123 / 0.065 | 701 | 815 |
+| `lone_walk_tree` | both | **0.6181** | 0.7084 | **0.119 / 0.056** | **736** | **815** |
+| `lone_8x8` | `--layers 8 --heads 8` | *running* | | | | |
+| `lone_walk_pool` | walk + `--pair-pooling` | *running* | | | | |
 
-Walk features give 88 more valid salts per 1,000 at 64 steps and 112 more at 256. The standard
-error of one of these counts is about 15. More sampler steps remove valence failures and leave
-the fragment failures where they were.
+"Bond error" is the cross-entropy in nats per hidden bond label of the held-out IL cations
+when that share of all labels is revealed.
 
-Repeating the walk-features row at 64 steps with 500 draws: 600 and 620 for two seeds, 586 and
-580 for batch sizes 512 and 32. So a difference of 40 between two rows of 500 draws is noise.
+Why the invalid ions were invalid, per 1,000 draws at 256 steps:
+
+| Run | Cations in pieces | Cations over valence | Cations wrong charge | Anions in pieces | Anions over valence | Anions wrong charge |
+|---|---|---|---|---|---|---|
+| `lone_base` | 142 | 34 | 3 | 93 | 24 | 16 |
+| `lone_clock` | 137 | 24 | 4 | 90 | 28 | 23 |
+| `lone_walk` | 88 | 20 | 7 | 72 | 24 | 17 |
+| `lone_tree` | 51 | 34 | 5 | 44 | 40 | 21 |
+| `lone_walk_tree` | 53 | 41 | 2 | 42 | 34 | 23 |
+
+What this says:
+
+- **The loss averaged over times cannot rank these variants** (0.6181 to 0.6199). It is
+  dominated by early times where nothing can be predicted. The error when little is left
+  hidden, and what gets generated, do rank them.
+- **The clock does nothing**: 656 against 646 valid salts at 64 steps and 715 against 709 at
+  256 are inside the noise of about 20, and the losses are equal. The design choice to leave
+  it out holds.
+- **Walk features: +51 valid salts at 64 steps, +70 at 256.** The late bond error falls by a
+  quarter (0.082 to 0.062).
+- **Tree feature: +55 at 64 steps, +106 at 256.** It removes two thirds of the ions that came
+  out in pieces (142 to 51 per 1,000 cations), which is what it was designed for.
+- **Both together: +90 at 64 steps, +106 at 256**, and the lowest late bond error. This is the
+  backbone the later phases start from.
+- More sampler steps help every variant: mostly by removing valence failures.
+
+The remaining failures at 256 steps are about 5% of ions in pieces and 4% over valence.
+
+At a quarter of the training (step 14,000) the default gave 522 valid salts at 64 steps and
+walk features 610; at the end they give 646 and 697. Validity was still rising with training.
+
+Repeating one evaluation of 500 draws: 600 and 620 for two seeds, 586 and 580 for batch sizes
+512 and 32. So a difference of 40 between two rows of 500 draws is noise; for 1,000 draws the
+standard error of a count near 700 is about 15.
 
 ## Sampler settings
 
