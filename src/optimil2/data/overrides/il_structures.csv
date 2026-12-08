@@ -1,1 +1,4 @@
 source,release,compound_id,name,smiles,evidence,reason
+nist,2026-07-22,AAkOrg,"1-butyl-2,3-dimethylimidazolium chloride",CCCC[n+]1ccn(C)c1C.[Cl-],https://ilthermo.boulder.nist.gov/ILT2/ilimage?key=AAkOrg,The named salt and NIST drawing place the ring methyl on C2 between the two nitrogens.
+cemp_pure,2026-12-07,AAkOQZ,"1-butyl-2,3-dimethylimidazolium chloride",CCCC[n+]1ccn(C)c1C.[Cl-],https://ilthermo.boulder.nist.gov/ILT2/ilimage?key=AAkOrg,The named salt and NIST drawing place the ring methyl on C2 between the two nitrogens.
+cemp_mixture,2026-12-07,AAkOQZ,"1-butyl-2,3-dimethylimidazolium chloride",CCCC[n+]1ccn(C)c1C.[Cl-],https://ilthermo.boulder.nist.gov/ILT2/ilimage?key=AAkOrg,The named salt and NIST drawing place the ring methyl on C2 between the two nitrogens.
