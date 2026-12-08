@@ -60,3 +60,9 @@ VALENCE_CLIP = 8  # bond orders already used by an atom
 COUNT_WIDTH = 16  # sines and cosines per count
 
 
+def sinusoid(value: Tensor, width: int, longest: float) -> Tensor:
+    """Encode a count as `width` sines and cosines with periods spaced geometrically from 2 to `longest`."""
+    half = width // 2
+    periods = 2 * (longest / 2) ** (torch.arange(half, device=value.device) / (half - 1))
+    angle = value[..., None].float() * (2 * math.pi / periods)
+    return torch.cat([angle.sin(), angle.cos()], -1)
