@@ -4,4 +4,6 @@
 *.egg-info/
 __pycache__/
 /logs/
+/jobs/
+/tests/
 .DS_Store

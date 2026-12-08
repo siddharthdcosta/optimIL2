@@ -32,7 +32,7 @@ For a shorter run, use `get_ils.py --limit 2` and `process_ils.py --preview 2`. 
 
 ## Sherlock
 
-Submit from the repository root. The jobs load the tested Python, Java and X11 modules, use a shared venv and store datasets on scratch by default. Jobs 01 and 02 run independently. Job 03 uses both results.
+The Sherlock checkout keeps its Slurm scripts in a local `jobs/` directory. Submit from the root of that checkout. The jobs load the tested Python, Java and X11 modules, use a shared venv and store datasets on scratch by default. Jobs 01 and 02 run independently. Job 03 uses both results.
 
 ```bash
 mkdir -p logs

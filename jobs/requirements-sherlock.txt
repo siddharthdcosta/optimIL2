@@ -1,5 +1,0 @@
-# Tested CPython 3.12 wheels compatible with Sherlock CentOS 7 (glibc 2.17).
-numpy==1.26.4
-rdkit==2024.3.2
-torch==2.5.1
-torch_geometric==2.8.1
