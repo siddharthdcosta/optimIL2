@@ -36,3 +36,7 @@ from optimil2.model.flow import IonPairFlow, generate
 from optimil2.model.train import fixed_batches, loss_by_time, partner_information, validate
 
 
+def il_pairs(split: str) -> set[tuple[str, str]]:
+    """(cation, anion) canonical SMILES of the ILs of one split."""
+    rows = [row for row in read_table(IL_GRAPHS_DIR) if row["split"] == split]
+    return {(read_ion(row["cation"]).smiles, read_ion(row["anion"]).smiles) for row in rows}
