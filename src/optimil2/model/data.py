@@ -320,3 +320,30 @@ def _encode_ions(smiles_list: list[str]) -> list[tuple[np.ndarray, np.ndarray, i
         except (Rejected, ValueError, KeyError):
             out.append(None)
     return out
+
+
+def encode_salts(pairs: list[tuple[str, str]], vocab: Vocab, processes: int = 8) -> Salts:
+    """Encode (cation SMILES, anion SMILES) pairs against `vocab`.
+
+    A pair is dropped if either ion cannot be encoded: unparsable, larger
+    than vocab.n_max, or holding an atom class the vocabulary lacks.
+    """
+    smiles = sorted({ion for pair in pairs for ion in pair})
+    chunks = [smiles[i : i + 2_000] for i in range(0, len(smiles), 2_000)]
+    if processes > 1 and len(chunks) > 1:
+        with multiprocessing.Pool(processes, initializer=_start_encoder, initargs=(vocab.to_json(),)) as workers:
+            encoded = [graph for chunk in workers.imap(_encode_ions, chunks) for graph in chunk]
+    else:
+        _start_encoder(vocab.to_json())
+        encoded = [graph for chunk in chunks for graph in _encode_ions(chunk)]
+    kept = [(name, graph) for name, graph in zip(smiles, encoded) if graph is not None]
+    row = {name: i for i, (name, _) in enumerate(kept)}
+    ions = Ions(
+        torch.from_numpy(np.stack([graph[0] for _, graph in kept])),
+        torch.from_numpy(np.stack([graph[1] for _, graph in kept])),
+        torch.tensor([graph[2] for _, graph in kept], dtype=torch.int8),
+        [name for name, _ in kept],
+    )
+    usable = [(c, a) for c, a in pairs if c in row and a in row and ions.sign[row[c]] > 0 and ions.sign[row[a]] < 0]
+    ions = ions.take(torch.arange(len(ions)))  # cut the table to its largest ion
+    return Salts(ions, torch.tensor([row[c] for c, _ in usable]), torch.tensor([row[a] for _, a in usable]))
