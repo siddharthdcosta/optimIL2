@@ -295,5 +295,31 @@ def check_reveal(context: dict) -> dict:
     }
 
 
+def check_round_trip(context: dict) -> dict:
+    """7. Every IL of molecules.csv comes back: whole graph, the two blocks it is cut into, and re-encoded ions."""
+    vocab = Vocab.load(IL_GRAPHS_DIR / "vocab.json")
+    checked = {"ils": 0, "ions": 0, "pairs_re_encoded": 0}
+    for split in ("train", "val"):
+        rows = [row for row in read_table(IL_GRAPHS_DIR) if row["split"] == split]
+        tensors = torch.load(IL_GRAPHS_DIR / f"{split}.pt")
+        for row, x, e in zip(rows, tensors["x"].numpy(), tensors["e"].numpy()):
+            whole = decode_il(x, e, vocab)
+            assert whole is not None and whole.smiles == row["smiles"], f"IL graph does not decode to {row['smiles']}"
+        salts = load_salts(IL_GRAPHS_DIR, split)
+        reads = read_out(salts.ions.atoms, salts.ions.bonds, salts.ions.sign, vocab)
+        for (smiles, reason), expected in zip(reads, salts.ions.smiles):
+            assert smiles == read_ion(expected).smiles, f"block of {expected} reads as {smiles} ({reason})"
+        pairs = [(row["cation"], row["anion"]) for row in rows]
+        again = encode_salts(pairs, vocab, processes=1)
+        assert len(again) == len(pairs), "encode_salts dropped a real IL"
+        back = read_out(again.ions.atoms, again.ions.bonds, again.ions.sign, vocab)
+        for (smiles, _), expected in zip(back, again.ions.smiles):
+            assert smiles == read_ion(expected).smiles, f"{expected} re-encodes to {smiles}"
+        checked["ils"] += len(rows)
+        checked["ions"] += len(salts.ions)
+        checked["pairs_re_encoded"] += len(again)
+    return checked
+
+
 if __name__ == "__main__":
     main()
