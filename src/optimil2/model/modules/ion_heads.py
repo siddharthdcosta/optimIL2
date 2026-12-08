@@ -56,3 +56,15 @@ from optimil2.model.data import State
 FOUR = 4  # pooled vectors of the `four` exchange
 
 
+class Adapter(nn.Module):
+    """A bottleneck MLP whose output layer starts at zero, so it begins as a no-op."""
+
+    def __init__(self, width: int, inner: int):
+        super().__init__()
+        self.down = nn.Linear(width, inner)
+        self.up = nn.Linear(inner, width)
+        nn.init.zeros_(self.up.weight)
+        nn.init.zeros_(self.up.bias)
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.up(nn.functional.gelu(self.down(x)))
