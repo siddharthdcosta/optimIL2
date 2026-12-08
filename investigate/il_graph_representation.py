@@ -1,7 +1,7 @@
 """What does a heavy-atom graph lose on the real ILs, and how should it be built?
 
 Question: before writing the SMILES -> graph converter, which choices does the
-data force? Specifically, for data/raw/ilgen/collected_ils.csv:
+data force? Specifically, for data/process/IL/pairs.csv:
 
   1. What do the SMILES contain that a graph of (element, formal charge) nodes
      and bond-order edges cannot hold (isotopes, stereo, radicals)?
@@ -14,7 +14,7 @@ data force? Specifically, for data/raw/ilgen/collected_ils.csv:
      rare-class cutoff, and how many fit under each candidate N_max?
 
 Usage:
-    python scripts/data/ilgen.py                      # once, to download
+    python scripts/data/process_ils.py                # after downloading IL sources
     python investigate/il_graph_representation.py
 
 The decisions these answers led to are recorded in the docstrings of

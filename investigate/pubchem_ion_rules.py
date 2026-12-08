@@ -1,6 +1,6 @@
 """Which PubChem ions should go into pretraining, and how many is that?
 
-Question: pubchem_extract.py lists every +1 cation and -1 anion in PubChem.
+Question: The PubChem inventory lists every +1 cation and -1 anion in PubChem.
 Which rules should decide what an ion model is pretrained on? Each candidate
 rule is judged two ways:
 
@@ -26,10 +26,10 @@ Limits on size and elements are read off them, not chosen by hand: a size
 limit is the size that 99% of the real IL ions of that kind stay within.
 
 Reads cations.csv.gz, anions.csv.gz and pairs.csv.gz, which
-pubchem_extract.py writes to data/investigate/pubchem_extract/.
+the processor writes to data/process/pubchem/inventory/.
 
 Usage:
-    python investigate/pubchem_extract.py     # once, about 10 minutes
+    python scripts/data/filter_ions.py --inventory-only     # once, about 10 minutes
     python investigate/pubchem_ion_rules.py   # about half a minute
 
 Prints the counts and writes them to
@@ -48,9 +48,9 @@ from rdkit.Chem import rdFingerprintGenerator, rdMolDescriptors
 
 from optimil2.data.build.il_molecules import load_molecules
 from optimil2.data.ions import OTHER, PROTONATED, anion_class, cation_class
+from optimil2.data.process.pubchem import INVENTORY as TABLES
 from optimil2.paths import DATA
 
-TABLES = DATA / "investigate" / "pubchem_extract"
 CACHE = DATA / "investigate" / "pubchem_ion_rules"
 NINE = {"C", "N", "O", "S", "P", "F", "Cl", "Br", "I"}  # the tables list each ion's elements outside these
 SIZE_STEPS = (15, 20, 25, 30, 40, 50, 60)
@@ -63,7 +63,7 @@ _generator = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
 # ---------- reading ----------
 
 def read_ions(name: str) -> list[dict]:
-    """The rows of one ion table from pubchem_extract.py."""
+    """The rows of one ion table from the PubChem inventory."""
     ions = []
     with gzip.open(TABLES / name, "rt", newline="") as file:
         for row in csv.DictReader(file):
@@ -73,9 +73,9 @@ def read_ions(name: str) -> list[dict]:
                 "has_carbon": row["has_carbon"] == "1",
                 "heavy_atoms": int(row["heavy_atoms"]),
                 "rotatable_bonds": int(row["rotatable_bonds"]),
-                "extra": frozenset(row["elements_outside_ilgen_nine"].split()),
+                "extra": frozenset(row["elements"].split()) - NINE,
             }
-            ion.update({key: value == "1" for key, value in row.items() if key not in ion and key != "elements_outside_ilgen_nine"})
+            ion.update({key: value == "1" for key, value in row.items() if key in {"alone", "in_salt", "with_organic_cation", "with_permanent_cation", "with_inorganic_cation"}})
             ions.append(ion)
     return ions
 

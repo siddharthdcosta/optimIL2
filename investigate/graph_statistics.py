@@ -28,7 +28,7 @@ rules proposed in docs/ideas.md (the limits below repeat that proposal).
 Reads the ion tables written by pubchem_extract.py.
 
 Usage:
-    python investigate/pubchem_extract.py    # once, about 10 minutes
+    python scripts/data/filter_ions.py    # once, about 10 minutes
     python investigate/graph_statistics.py   # about a minute
 
 Prints the table and writes it to
@@ -45,37 +45,18 @@ from collections import Counter
 from rdkit import Chem, RDLogger
 
 from optimil2.data.build.il_molecules import load_molecules
-from optimil2.data.ions import OTHER, PROTONATED
-from optimil2.paths import DATA
+from optimil2.paths import DATA, PROCESS_PUBCHEM
 
-TABLES = DATA / "investigate" / "pubchem_extract"
+TABLES = PROCESS_PUBCHEM / "broad"
 CACHE = DATA / "investigate" / "graph_statistics"
 SAMPLE = 20_000
 RESONANCE_SAMPLE = 3_000  # listing resonance forms is slow
 MAX_RESONANCE_FORMS = 50
 
-# The pretraining proposal in docs/ideas.md.
-EXTRA_ELEMENTS = {"B", "Al"}
-CATION_HEAVY, PROTONATED_HEAVY, ANION_HEAVY = 38, 20, 34
-
-
-# ---------- the ions ----------
-
-def passes(row: dict, sign: int) -> bool:
-    if not set(row["elements_outside_ilgen_nine"].split()) <= EXTRA_ELEMENTS:
-        return False
-    heavy = int(row["heavy_atoms"])
-    if sign < 0:
-        return heavy <= ANION_HEAVY
-    if row["has_carbon"] != "1" or row["kind"] == OTHER:
-        return False
-    return heavy <= (PROTONATED_HEAVY if row["kind"] == PROTONATED else CATION_HEAVY)
-
-
-def pubchem_sample(name: str, sign: int) -> list[str]:
+def pubchem_sample(name: str) -> list[str]:
     with gzip.open(TABLES / name, "rt", newline="") as file:
-        smiles = [row["smiles"] for row in csv.DictReader(file) if passes(row, sign)]
-    return random.Random(0).sample(smiles, SAMPLE)
+        smiles = [row["smiles"] for row in csv.DictReader(file)]
+    return random.Random(0).sample(smiles, min(SAMPLE, len(smiles)))
 
 
 # ---------- one ion ----------
@@ -170,8 +151,8 @@ def main() -> None:
     sets = {
         "real IL cations": sorted({il.cation for il in ils}),
         "real IL anions": sorted({il.anion for il in ils}),
-        "PubChem cations": pubchem_sample("cations.csv.gz", +1),
-        "PubChem anions": pubchem_sample("anions.csv.gz", -1),
+        "PubChem cations": pubchem_sample("cations.csv.gz"),
+        "PubChem anions": pubchem_sample("anions.csv.gz"),
     }
     lines = (
         ("ions measured", lambda rows, smiles: f"{len(rows):,}"),
