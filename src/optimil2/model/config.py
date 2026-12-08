@@ -79,6 +79,7 @@ class Config:
     warmup_steps: int = 500
     weight_decay: float = 0.0
     grad_clip: float = 1.0
+    ema: float = 0.0  # decay of the running average of the weights that is validated and saved; 0 keeps the live ones
     lone_fraction: float = 0.0  # lone ions interleaved per salt in the IL phase, to limit forgetting
     eval_every: int = 500
     patience: int = 0  # evaluations without a better validation loss before stopping; 0 never stops early

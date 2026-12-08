@@ -30,6 +30,7 @@ import json
 import math
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import torch
@@ -175,6 +176,48 @@ def fixed_batches(source: LoneIons | Salts, batch_size: int, limit: int | None =
     return [source.batch(rows) for rows in order.split(batch_size)]
 
 
+class Average:
+    """A running average of the trained weights (`Config.ema`), for validating and saving in place of the live ones.
+
+    The loss averaged over times barely notices the predictions made when
+    little is left hidden, and those decide whether a sample is a valid
+    molecule. Successive checkpoints of one run can therefore have the same
+    validation loss and very different shares of valid samples; averaging
+    the weights over the last ~1 / (1 - decay) steps removes the step-to-step
+    noise that causes it. The decay ramps up from 0 so that the average does
+    not start out dominated by the initial weights.
+    """
+
+    def __init__(self, model: IonPairFlow, decay: float):
+        self.decay, self.updates = decay, 0
+        self.weights = {name: p.detach().clone() for name, p in model.named_parameters() if p.requires_grad}
+
+    @torch.no_grad()
+    def update(self, model: IonPairFlow) -> None:
+        self.updates += 1
+        decay = min(self.decay, (1 + self.updates) / (10 + self.updates))
+        for name, parameter in model.named_parameters():
+            if name in self.weights:
+                self.weights[name].lerp_(parameter.detach(), 1 - decay)
+
+    @contextmanager
+    def applied(self, model: IonPairFlow) -> Iterator[None]:
+        """Put the averaged weights into `model` for the duration of the block, then the live ones back."""
+        live = {name: p.detach().clone() for name, p in model.named_parameters() if name in self.weights}
+        self._load(model, self.weights)
+        try:
+            yield
+        finally:
+            self._load(model, live)
+
+    @staticmethod
+    @torch.no_grad()
+    def _load(model: IonPairFlow, weights: dict[str, Tensor]) -> None:
+        for name, parameter in model.named_parameters():
+            if name in weights:
+                parameter.copy_(weights[name])
+
+
 def fit(
     model: IonPairFlow,
     batches: Callable[[int], Iterator[Batch]],
@@ -188,7 +231,8 @@ def fit(
     `batches(number)` yields the batches of pass `number` over the training
     data, already on the model's device. `validation` names one or more
     fixed validation sets; the first decides which checkpoint is kept and
-    when to stop, the others are only logged. `recorded` is saved in the
+    when to stop, the others are only logged. With `Config.ema` set, what is
+    validated and saved is the running average of the weights. `recorded` is saved in the
     checkpoint beside the weights (a size prior, the data that was used).
     Returns the last line of log.jsonl with the best validation loss added.
     """
@@ -200,6 +244,7 @@ def fit(
     trained = sum(p.numel() for p in model.parameters() if p.requires_grad)
     log(f"[fit] {folder.name}: {trained:,} of {sum(p.numel() for p in model.parameters()):,} parameters train")
 
+    average = Average(model, config.ema) if config.ema else None
     best, stale, step, number = float("inf"), 0, 0, 0
     line: dict = {}
     tally, started = Tally(), time.time()
@@ -215,11 +260,16 @@ def fit(
             loss.backward()
             torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], config.grad_clip)
             optim.step()
+            if average is not None:
+                average.update(model)
             tally.add(per_ion.detach(), terms, batch)
             step += 1
 
             if step % config.eval_every == 0 or step == config.steps:
-                scores = {name: validate(model, held_out) for name, held_out in validation.items()}
+                with average.applied(model) if average is not None else nullcontext():
+                    scores = {name: validate(model, held_out) for name, held_out in validation.items()}
+                    weights = {name: value.clone() for name, value in model.state_dict().items()}
+                    gates = model.heads.gates() if model.heads is not None else None
                 val = next(iter(scores.values()))
                 line = {
                     "step": step,
@@ -229,8 +279,8 @@ def fit(
                     "train": tally.report(),
                     **scores,
                 }
-                if model.heads is not None:
-                    line["gates"] = model.heads.gates()
+                if gates is not None:
+                    line["gates"] = gates
                 with log_path.open("a") as file:
                     file.write(json.dumps(line) + "\n")
                 log(
@@ -240,7 +290,7 @@ def fit(
                 tally = Tally()
                 if val["loss"] < best:
                     best, stale = val["loss"], 0
-                    save_checkpoint(folder, config, model.state_dict(), step=step, val=val, **recorded)
+                    save_checkpoint(folder, config, weights, step=step, val=val, **recorded)
                 else:
                     stale += 1
                 if config.patience and stale >= config.patience:
