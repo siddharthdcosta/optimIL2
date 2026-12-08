@@ -53,3 +53,10 @@ def melting_salts(pairs: Path = IL_PAIRS) -> list[tuple[str, str, float]]:
                 continue
             reports.setdefault(salt, []).extend(float(value) for value in values)
     return [(cation, anion, float(torch.tensor(values).median())) for (cation, anion), values in reports.items()]
+
+
+def errors(predicted: Tensor, kelvin: Tensor) -> dict[str, float]:
+    """Mean absolute error, root mean square error (both kelvin) and the share of variance explained."""
+    gap = predicted - kelvin
+    explained = 1 - gap.square().sum() / (kelvin - kelvin.mean()).square().sum()
+    return {"mae": float(gap.abs().mean()), "rmse": float(gap.square().mean().sqrt()), "r2": float(explained)}
