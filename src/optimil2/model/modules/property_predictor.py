@@ -58,3 +58,51 @@ def describe_salts(pairs: list[tuple[str, str]]) -> Tensor:
     """(P, 2 x ION_FEATURES) the scorer's input for (cation SMILES, anion SMILES) pairs. Each ion is read once."""
     ions = {smiles: describe_ion(smiles) for pair in pairs for smiles in pair}
     return torch.from_numpy(np.stack([np.concatenate([ions[cation], ions[anion]]) for cation, anion in pairs]))
+
+
+class MeltingPredictor(nn.Module):
+    """An ensemble of networks from salt features to melting temperature in kelvin."""
+
+    def __init__(self, members: int = 8, hidden: int = 256, dropout: float = 0.2):
+        super().__init__()
+        inputs = 2 * ION_FEATURES
+        self.members = nn.ModuleList(
+            nn.Sequential(
+                nn.Linear(inputs, hidden),
+                nn.GELU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden, hidden),
+                nn.GELU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden, 1),
+            )
+            for _ in range(members)
+        )
+        self.register_buffer("feature_mean", torch.zeros(inputs))
+        self.register_buffer("feature_scale", torch.ones(inputs))
+        self.register_buffer("target_mean", torch.zeros(()))
+        self.register_buffer("target_scale", torch.ones(()))
+
+    def standardise(self, features: Tensor, kelvin: Tensor) -> None:
+        """Store the statistics of the training salts that inputs and targets are scaled by."""
+        self.feature_mean.copy_(features.mean(0))
+        self.feature_scale.copy_(features.std(0).clamp(min=1e-3))
+        self.target_mean.copy_(kelvin.mean())
+        self.target_scale.copy_(kelvin.std())
+
+    def scaled(self, features: Tensor) -> Tensor:
+        return (features - self.feature_mean) / self.feature_scale
+
+    def forward(self, features: Tensor) -> Tensor:
+        """(P, members) every member's prediction in kelvin."""
+        inputs = self.scaled(features)
+        return torch.cat([member(inputs) for member in self.members], 1) * self.target_scale + self.target_mean
+
+    @torch.no_grad()
+    def predict(self, features: Tensor) -> tuple[Tensor, Tensor]:
+        """(mean, spread) over the members, in kelvin, with dropout off."""
+        was_training = self.training
+        self.eval()
+        each = self(features)
+        self.train(was_training)
+        return each.mean(1), each.std(1)
