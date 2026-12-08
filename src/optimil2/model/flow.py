@@ -120,3 +120,15 @@ def keyed_uniform(seed: int, key: Tensor, draw: int, stream: int, position: Tens
     shape = (len(key), *([1] * position.dim()))
     bits = _mix(base.view(shape) + position.to(key.device) * -7046029254386353131)
     return ((bits >> 40) & 0xFFFFFF).float() / (1 << 24)
+
+
+def draw_times(batch: Batch, config: Config, seed: int, draw: int) -> Tensor:
+    """(M,) a clock for each ion: uniform and independent, with endpoint snaps for ions that have a partner."""
+    zero = torch.zeros(1, dtype=torch.long, device=batch.key.device)
+    time = keyed_uniform(seed, batch.key, draw, TIME, zero)[:, 0]
+    # A snap is decided once per salt (key // 2 is shared by its two ions) and lands on one of them.
+    choice = keyed_uniform(seed, batch.key >> 1, draw, SNAP, torch.arange(2, device=batch.key.device))
+    snapped = (choice[:, 0] < config.snap_probability) & (batch.partner >= 0)
+    on_anion = choice[:, 0] < config.snap_probability / 2
+    mine = snapped & (on_anion == (batch.sign < 0))
+    return torch.where(mine, (choice[:, 1] < 0.5).float(), time)
