@@ -38,3 +38,39 @@ def balanced(sign: Tensor, seed: int, number: int) -> Tensor:
     generator = torch.Generator().manual_seed(seed * 7_919 + number)
     drawn = many[torch.randperm(len(many), generator=generator)[: len(few)].to(many.device)]
     return torch.cat([few, drawn])
+
+
+def train(
+    out: Path,
+    data: Path = ION_GRAPHS_DIR / "broad",
+    il: Path | None = IL_GRAPHS_DIR,
+    device: str = "cuda",
+    limit: int | None = None,
+    **settings,
+) -> dict:
+    """Train a backbone on single PubChem ions and leave its best checkpoint in `out`.
+
+    `data` is a single-ion build (data/build/pubchem/<level>/), `il` the
+    real IL graphs, used for the second validation set only. `limit` keeps
+    the first so many training ions, for quick runs. `settings` override
+    Config fields.
+    """
+    ions, vocab = load_ions(data, "train")
+    held_out, _ = load_ions(data, "val")
+    if limit is not None:
+        ions = ions.take(torch.arange(min(limit, len(ions))))
+    config = Config.for_vocab(vocab, **{**DEFAULTS, **settings})
+    torch.manual_seed(config.seed)
+    model = IonPairFlow(config).to(device)
+    source = LoneIons(ions.to(device))
+    validation = {"val": fixed_batches(LoneIons(held_out.to(device)), 2 * config.batch_size)}
+    if il is not None and (il / "val.pt").exists():
+        real = load_salts(il, "val").to(device).lone()
+        validation["il_ions"] = fixed_batches(real, 2 * config.batch_size)
+
+    def batches(number: int):
+        rows = balanced(source.ions.sign, config.seed, number)
+        for chunk in epoch(source.sizes[rows], config.batch_size, config.seed, number):
+            yield source.batch(rows[chunk.to(rows.device)])
+
+    return fit(model, batches, validation, out, size_prior=SizePrior.from_ions(ions).joint, data=str(data))
