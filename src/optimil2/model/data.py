@@ -307,3 +307,16 @@ def _start_encoder(vocab_json: dict) -> None:
     global _vocab
     RDLogger.DisableLog("rdApp.*")
     _vocab = Vocab.from_json(vocab_json)
+
+
+def _encode_ions(smiles_list: list[str]) -> list[tuple[np.ndarray, np.ndarray, int] | None]:
+    """(atoms, bonds, sign) of each SMILES, or None where the ion cannot be read or encoded."""
+    assert _vocab is not None
+    out: list[tuple[np.ndarray, np.ndarray, int] | None] = []
+    for smiles in smiles_list:
+        try:
+            ion = read_ion(smiles)
+            out.append((*encode(ion, _vocab), ion.sign))
+        except (Rejected, ValueError, KeyError):
+            out.append(None)
+    return out
