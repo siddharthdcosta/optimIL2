@@ -276,3 +276,42 @@ class Layer(nn.Module):
         total = atoms[:, :, None] + atoms[:, None, :]
         gap = (atoms[:, :, None] - atoms[:, None, :]).abs()
         return e + self.pair_ff(torch.cat([self.norm_pair(e), total, gap], -1))
+
+
+class Backbone(nn.Module):
+    """Embedding, layers and the two readouts. `heads`, if given, acts on the atoms inside every layer."""
+
+    def __init__(self, config: Config):
+        super().__init__()
+        width, pair_width = config.width, config.pair_width
+        self.embed = StateEmbedding(config)
+        self.layers = nn.ModuleList(Layer(config) for _ in range(config.layers))
+        self.atom_head = nn.Sequential(
+            nn.LayerNorm(width), nn.Linear(width, width), nn.GELU(), nn.Linear(width, config.num_atom_classes)
+        )
+        self.bond_head = nn.Sequential(
+            nn.LayerNorm(pair_width),
+            nn.Linear(pair_width, pair_width),
+            nn.GELU(),
+            nn.Linear(pair_width, config.num_bond_classes),
+        )
+
+    def forward(
+        self, state: State, heads: Callable[[int, Tensor, State], Tensor] | None = None
+    ) -> tuple[Tensor, Tensor]:
+        """(atom logits (M, N, atom classes), bond logits (M, N, N, bond classes)) for every slot and slot pair.
+
+        The PAD class gets -inf: it is not something an atom can be.
+        Logits at PAD slots, at revealed labels and on the diagonal of the
+        bond logits mean nothing and are for the caller to ignore.
+        """
+        mask = state.mask
+        x, e = self.embed(state)
+        for index, layer in enumerate(self.layers):
+            x = layer.update_atoms(x, e, mask)
+            if heads is not None:
+                x = heads(index, x, state)
+            e = layer.update_pairs(x, e)
+        atom_logits = self.atom_head(x).float()
+        atom_logits[..., PAD] = float("-inf")
+        return atom_logits, self.bond_head(e).float()
