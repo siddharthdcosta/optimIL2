@@ -372,5 +372,55 @@ def check_charge(context: dict) -> dict:
     }
 
 
+def check_sampler(context: dict) -> dict:
+    """9. The sampler runs end to end on the overfit model at 32, 64 and 128 steps and in every mode."""
+    if "overfit" not in context:
+        check_overfit(context)
+    device, salts, config = context["device"], context["few"], context["config"]
+    model = context["overfit"]["vector"]
+    prior = SizePrior.from_salts(salts, smoothing=0.0)
+    known = {(salts.ions.smiles[c], salts.ions.smiles[a]) for c, a in zip(salts.cation.tolist(), salts.anion.tolist())}
+    known = {(read_ion(c).smiles, read_ion(a).smiles) for c, a in known}
+    out = {}
+    keep = ("valid_cations", "valid_anions", "valid_salts", "known_salts")
+
+    def draw(count: int, seed: int, **settings) -> dict:
+        """Counts per 1,000 draws. Every draw must be a readable ion or a recorded failure, for both signs."""
+        scores = score_salts(generate(model, prior, count, seed=seed, **settings), known)
+        for sign in ("cation", "anion"):
+            accounted = scores[f"valid_{sign}s"] + sum(scores["failures"][sign].values())
+            assert abs(accounted - 1000) < 1, f"{settings}: {1000 - accounted:.0f} {sign} draws per 1,000 unaccounted for"
+        return {**{name: scores[name] for name in keep}, "failures": scores["failures"]}
+
+    for steps in (32, 64, 128):
+        out[f"{steps} steps"] = draw(256, steps, steps=steps)
+    for name, settings in {
+        "guidance 2": {"guidance": 2.0},
+        "charge constraint": {"constrain": True},
+        "cation first": {"order": "cation_first"},
+        "anion first": {"order": "anion_first"},
+        "most certain first": {"reveal": "certain"},
+        "temperature 0.7": {"temperature": 0.7},
+    }.items():
+        out[name] = draw(128, 1, **settings)
+    assert not out["charge constraint"]["failures"]["cation"].get("charge"), "charge failure under the constraint"
+
+    # One ion given, the other generated: the given ion must come back untouched.
+    batch = salts.batch(torch.arange(len(salts), device=device))
+    vocab = config.vocab()
+    truth = read_out(batch.atoms, batch.bonds, batch.sign, vocab)
+    for name, given in (("cation", batch.sign > 0), ("anion", batch.sign < 0)):
+        hits = 0
+        repeats = 4
+        for seed in range(repeats):
+            generator = torch.Generator(device=device).manual_seed(seed)
+            atoms, bonds = sample(model, batch, fixed=given, generator=generator)
+            assert bool((atoms[given] == batch.atoms[given]).all() & (bonds[given] == batch.bonds[given]).all())
+            made = read_out(atoms, bonds, batch.sign, vocab)
+            hits += sum(made[i][0] == truth[i][0] for i in (~given).nonzero()[:, 0].tolist())
+        out[f"{name} given"] = {"true_partner_recovered": round(hits / (repeats * len(salts)), 3)}
+    return out
+
+
 if __name__ == "__main__":
     main()
