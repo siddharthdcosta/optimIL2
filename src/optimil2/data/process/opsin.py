@@ -15,7 +15,7 @@ JAR = Path(os.environ.get("OPTIMIL2_OPSIN_JAR", REPOS / "opsin" / FILE))
 
 def parse_names(names):
     if not JAR.is_file() or sha256_of(JAR) != DIGEST:
-        raise ValueError(f"Missing or incorrect OPSIN jar at {JAR}. Run scripts/setup/opsin.py.")
+        raise ValueError(f"Missing or incorrect OPSIN jar at {JAR}. Run scripts/run/setup.py.")
     if any("\n" in name or "\r" in name for name in names):
         raise ValueError("Unexpected newline in compound name")
     run = subprocess.run(["java", "-Xmx1g", "-cp", str(JAR), str(Path(__file__).with_name("ParseNames.java"))],

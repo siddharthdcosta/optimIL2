@@ -52,8 +52,7 @@ PY
 
 echo
 echo "[env] creating the data folders"
-python "$REPO/scripts/setup/folders.py"
-python "$REPO/scripts/setup/opsin.py"
+python "$REPO/scripts/run/setup.py" --skip-install
 
 echo
 echo "[env] self-check: the graph format round-trips a known IL and a single ion"
