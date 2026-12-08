@@ -87,7 +87,7 @@ def main() -> None:
         root = Path(temporary)
         inventory = fake_inventory(root / "inventory")
 
-        for level in (0, 1, 3):
+        for level in (0, 1, 2, 3):
             rule = strictness(level)
             print(f"\n[smoke] ---- strictness {rule.level} ({rule.name}) ----")
             ions = filter_ions(
