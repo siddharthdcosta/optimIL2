@@ -1,0 +1,30 @@
+Bootstrap: docker
+From: python:3.12-slim
+
+%files
+    pyproject.toml /opt/build/pyproject.toml
+    src /opt/build/src
+
+%post
+    set -eu
+    apt-get update
+    apt-get install -y --no-install-recommends ca-certificates curl gzip git default-jdk-headless libxrender1 libxext6 libsm6
+    rm -rf /var/lib/apt/lists/*
+
+    pip install --no-cache-dir /opt/build
+    # Keep dependencies in the image and use the mounted checkout for project code.
+    pip uninstall -y optimil2
+    rm -rf /opt/build
+    pip freeze > /opt/versions.txt
+
+%environment
+    export PYTHONNOUSERSITE=1
+    export MPLBACKEND=Agg
+
+%test
+    set -eu
+    java --version
+    javac --version
+    curl --version
+    gzip --version
+    python -c "import numpy, rdkit, torch, torch_geometric"
