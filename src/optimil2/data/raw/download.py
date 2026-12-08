@@ -96,7 +96,7 @@ def download_file(url: str, dest: Path, expected: str | None = None) -> bool:
         return True
 
 
-def write_manifest(folder: Path, source: str, files: dict[str, str]) -> None:
+def write_manifest(folder: Path, source: str, files: dict[str, str], name: str = "manifest.json") -> None:
     """Record where each file in folder came from.
 
     files maps each file name to the URL it was downloaded from.
@@ -113,7 +113,7 @@ def write_manifest(folder: Path, source: str, files: dict[str, str]) -> None:
             for name, url in files.items()
         },
     }
-    path = folder / "manifest.json"
+    path = folder / name
     if path.exists():
         previous = json.loads(path.read_text())
         if previous.get("files") == manifest["files"] and previous.get("source") == source:

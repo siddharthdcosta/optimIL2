@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from optimil2.data.raw.download import FetchError, fetch_bytes
+from optimil2.data.raw.download import FetchError, fetch_bytes, sha256_of, write_manifest
 from optimil2.paths import RAW_IL
 
 BASE = "https://ilthermo.boulder.nist.gov/ILT2"
@@ -42,6 +42,11 @@ def response(db, url, delay=0):
     return obj
 
 
+def discard_response(db, url):
+    with db:
+        db.execute("DELETE FROM responses WHERE url=?", (url,))
+
+
 def download_ilthermo(out: Path = RAW_IL, delay=0.5, limit=0):
     if delay < 0 or limit < 0:
         raise ValueError("delay and limit must be nonnegative")
@@ -49,6 +54,18 @@ def download_ilthermo(out: Path = RAW_IL, delay=0.5, limit=0):
     folder = out / "ilthermo" / release_id(status)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / (f"preview_{limit}.sqlite" if limit else "ilthermo.sqlite")
+    manifest = path.with_suffix(".manifest.json")
+    if manifest.exists():
+        expected = json.loads(manifest.read_text())["files"][path.name]["sha256"]
+        if not path.is_file() or sha256_of(path) != expected:
+            raise FetchError(f"Checksum mismatch for archived snapshot {path}")
+        return path
+    archive_release(path, status, delay, limit)
+    write_manifest(folder, "NIST ILThermo", {path.name: BASE}, manifest.name)
+    return path
+
+
+def archive_release(path, status, delay, limit):
     with closing(sqlite3.connect(path, timeout=120)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS responses(url TEXT PRIMARY KEY, body BLOB NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -57,27 +74,29 @@ def download_ilthermo(out: Path = RAW_IL, delay=0.5, limit=0):
         if db.execute("SELECT value FROM metadata WHERE key='status'").fetchone()[0] != status:
             raise FetchError("ILThermo statistics changed within the same release")
         if db.execute("SELECT 1 FROM metadata WHERE key='coverage'").fetchone():
-            return path
+            return
         response(db, BASE + "/ilprpls")
         coverage = {}
         for size in (1, 2, 3):
             index = response(db, search_url(size))
             rows = [dict(zip(index["header"], r)) for r in index["res"]]
             if len(rows) != index["cnt"] or len({r["setid"] for r in rows}) != len(rows):
+                discard_response(db, search_url(size))
                 raise FetchError(f"Incomplete {size}-component index")
             scope = ("pure ionic liquids", "binary mixtures", "ternary mixtures")[size - 1]
             totals = re.search(rf"Data points \({scope}\):\s*</th>\s*<td>([\d,]+)", status, re.I)
             indexed_points = sum(int(r["np"]) for r in rows)
             if not totals or indexed_points != int(totals[1].replace(",", "")):
+                discard_response(db, search_url(size))
                 raise FetchError(f"Incomplete {scope} index: {indexed_points} points")
             selected = rows[:limit] if limit else rows
             for r in selected:
                 record = response(db, f"{BASE}/ilset?set={r['setid']}", delay)
                 if len(record["data"]) != int(r["np"]) or len(record["components"]) != size:
+                    discard_response(db, f"{BASE}/ilset?set={r['setid']}")
                     raise FetchError(f"Dataset {r['setid']} disagrees with the index")
             coverage[size] = dict(indexed=len(rows), fetched=len(selected), points=sum(int(r["np"]) for r in selected))
         if fetch_bytes(BASE + "/ilstats").decode() != status:
             raise FetchError("Release changed during download")
         with db:
             db.execute("INSERT OR REPLACE INTO metadata VALUES ('coverage',?)", (json.dumps(coverage),))
-    return path
