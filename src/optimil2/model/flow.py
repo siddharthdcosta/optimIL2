@@ -193,3 +193,9 @@ def objective(terms: Terms, batch: Batch, config: Config) -> Tensor:
     """(M,) the training loss of each ion: atom term per atom plus weighted bond term per atom pair."""
     pairs = (batch.size * (batch.size - 1) // 2).clamp(min=1)
     return terms.atom / batch.size + config.edge_loss_weight * terms.bond / pairs
+
+
+def reveal_probability(time: Tensor | float, step: float) -> Tensor:
+    """Chance that a label still hidden at `time` is revealed during the next `step` of the clock."""
+    time = torch.as_tensor(time, dtype=torch.float64)
+    return (step / (1 - time).clamp(min=1e-12)).clamp(max=1.0)
