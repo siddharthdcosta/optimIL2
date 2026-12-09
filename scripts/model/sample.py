@@ -42,6 +42,7 @@ def main() -> None:
     parser.add_argument("--guidance", type=float, default=1.0, help="partner-contrast guidance strength; 1 is off")
     parser.add_argument("--constrain", action="store_true", help="hard charge-budget rule in the sampler")
     parser.add_argument("--connect", action="store_true", help="sampler rule that keeps every ion in one piece")
+    parser.add_argument("--valence", action="store_true", help="sampler rule that keeps every atom within its valence")
     parser.add_argument("--reveal", default="random", choices=["random", "certain"])
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--predictor", help="melting-point scorer under data/model/, e.g. predictor")
@@ -57,6 +58,7 @@ def main() -> None:
         "guidance": args.guidance,
         "constrain": args.constrain,
         "connect": args.connect,
+        "valence": args.valence,
         "reveal": args.reveal,
         "temperature": args.temperature,
     }
