@@ -18,14 +18,10 @@ Decisions:
 - Losses are logged per sign. Anions are the scarce side of the data (a few
   hundred against a few thousand cations), and a loss averaged over both
   signs hides how they do.
-- The loss is also reported by time (`loss_by_time`). The average over
-  times is dominated by early times, where nothing can be predicted; what
-  decides whether samples are valid is the loss when little is left hidden.
-- Whether the exchange carries anything is measured, not read off a gate:
-  `partner_information` scores the same ion under the same masks with its
-  true partner, with another salt's partner and with its partner hidden.
-  `partner_recovery` asks the same of the sampler: given one ion of a salt,
-  how often does it return the other.
+- Only what the loop itself needs is measured here: the validation loss it
+  stops on. Everything else that scores a trained model, by time, with and
+  without the true partner, or by what it generates, is in
+  `optimil2.evaluation`.
 """
 
 import json
@@ -38,9 +34,9 @@ from pathlib import Path
 import torch
 from torch import Tensor
 
-from optimil2.model.config import Config, save_checkpoint
-from optimil2.model.data import Batch, LoneIons, Salts, State, read_out
-from optimil2.model.flow import IonPairFlow, Terms, corrupt, draw_times, hide, objective, sample, score
+from optimil2.model.config import Config, save_checkpoint, start_run
+from optimil2.model.data import Batch, LoneIons, Salts, State
+from optimil2.model.flow import IonPairFlow, Terms, corrupt, draw_times, objective, score
 
 VALIDATION_SEED = 20_261_208  # keeps validation masks apart from every training seed
 
@@ -119,38 +115,6 @@ def validate(model: IonPairFlow, batches: list[Batch], draws: int = 2) -> dict[s
     return tally.report()
 
 
-@torch.no_grad()
-def loss_by_time(
-    model: IonPairFlow, batches: list[Batch], times: tuple[float, ...] = (0.1, 0.3, 0.5, 0.7, 0.9, 0.97)
-) -> dict[str, dict[str, float]]:
-    """Cross-entropy per hidden label with every ion at the same time, for each of `times`.
-
-    The training loss averages over all times, and most of it comes from
-    early ones, where little is visible and no model can say much. Whether a
-    sample ends as a valid ion is decided late, when a few labels are left
-    and the visible ones nearly determine them. Two models can have the same
-    validation loss and differ several-fold at time 0.9; this is the table
-    that shows it. Masks are fixed, as in `validate`.
-    """
-    config = model.config
-    was_training = model.training
-    model.eval()
-    out = {}
-    for index, share in enumerate(times):
-        tally = Tally()
-        for batch in batches:
-            time = torch.full((len(batch),), share, device=batch.atoms.device)
-            state = corrupt(batch, time, config, VALIDATION_SEED, 1_000 + index)
-            with torch.autocast(batch.atoms.device.type, dtype=torch.bfloat16, enabled=config.amp and batch.atoms.is_cuda):
-                logits = model(state)
-            terms = score(logits, batch, state, config)
-            tally.add(objective(terms, batch, config), terms, batch)
-        report = tally.report()
-        out[f"{share:g}"] = {name: value for name, value in report.items() if "nats_per_label" in name or "bond_" in name}
-    model.train(was_training)
-    return out
-
-
 def learning_rate(step: int, config: Config) -> float:
     """Share of the peak learning rate at `step`: linear warmup, then cosine decay to zero at the last step."""
     if step < config.warmup_steps:
@@ -224,11 +188,16 @@ def fit(
     model: IonPairFlow,
     batches: Callable[[int], Iterator[Batch]],
     validation: dict[str, list[Batch]],
-    folder: Path,
+    base: Path,
+    identity: dict,
     log: Callable[[str], None] = print,
     **recorded,
 ) -> dict:
-    """Train `model` for one phase and leave its best checkpoint in `folder`.
+    """Train `model` for one phase and leave its best checkpoint in the run's folder, `<base>_<key>`.
+
+    `identity` says what the run is beyond its Config: the phase, the data,
+    the run it started from. It decides the key with the Config
+    (`config.start_run`) and is written to run.json.
 
     `batches(number)` yields the batches of pass `number` over the training
     data, already on the model's device. `validation` names one or more
@@ -236,11 +205,12 @@ def fit(
     when to stop, the others are only logged. With `Config.ema` set, what is
     validated and saved is the running average of the weights. `recorded` is saved in the
     checkpoint beside the weights (a size prior, the data that was used).
-    Returns the last line of log.jsonl with the best validation loss added.
+    Returns the last line of log.jsonl with the best validation loss and the
+    run's folder added, which is also written to result.json.
     """
     config = model.config
     optim = optimiser(model)
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = start_run(base, config, **identity)
     log_path = folder / "log.jsonl"
     log_path.write_text("")
     trained = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -301,113 +271,6 @@ def fit(
             if step >= config.steps:
                 break
         number += 1
-    return {**line, "best_val_loss": best, "trained_parameters": trained}
-
-
-@torch.no_grad()
-def partner_information(model: IonPairFlow, salts: Salts, levels: int = 8, batch_size: int = 256) -> dict:
-    """How much an ion's true partner helps predict it, in nats per ion, for each sign.
-
-    One ion of each salt is the target. Its labels are hidden at `levels`
-    evenly spaced times and it is scored three ways under identical masks:
-
-        true       its partner fully revealed
-        shuffled   another salt's ion of the partner's sign, fully revealed
-        hidden     its partner fully hidden: size known, nothing else
-
-    The number reported per condition is the bound on the ion's negative
-    log-likelihood: hidden-label cross-entropy divided by (1 - time), which
-    counts every label once, averaged over the levels and then over salts.
-    `shuffled - true` is what the identity of the partner is worth, `hidden
-    - true` what seeing any content of it is worth. Salts whose shuffled
-    partner is the same ion as the true one are left out. The standard
-    errors treat salts with the same target ion as one cluster, because the
-    real ILs reuse a few anions in hundreds of salts.
-    """
-    config = model.config
-    was_training = model.training
-    model.eval()
-    count = len(salts)
-    device = salts.cation.device
-    shift = torch.randperm(count, generator=torch.Generator().manual_seed(VALIDATION_SEED)).to(device)
-    out: dict = {}
-    for side, name in enumerate(("cation", "anion")):
-        if side == 0:
-            swapped = Salts(salts.ions, salts.cation, salts.anion[shift])
-            usable, target = salts.anion != salts.anion[shift], salts.cation
-        else:
-            swapped = Salts(salts.ions, salts.cation[shift], salts.anion)
-            usable, target = salts.cation != salts.cation[shift], salts.anion
-        nats = torch.zeros(3, count, dtype=torch.float64, device=device)
-        for rows in torch.arange(count, device=device).split(batch_size):
-            true, other = salts.batch(rows), swapped.batch(rows)
-            mine = (torch.arange(len(true), device=device) & 1) == side
-            for level in range(levels):
-                share = (level + 0.5) / levels
-                time = torch.where(mine, share, 1.0)
-                state = corrupt(true, time, config, VALIDATION_SEED, level)
-                states = (state, corrupt(other, time, config, VALIDATION_SEED, level), hide(state, ~mine, config))
-                for which, (batch, shown) in enumerate(zip((true, other, true), states)):
-                    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=config.amp and device.type == "cuda"):
-                        logits = model(shown)
-                    terms = score(logits, batch, shown, config)
-                    nats[which, rows] += ((terms.atom + terms.bond)[mine] / (1 - share) / levels).double()
-        nats, target = nats[:, usable], target[usable]
-
-        def mean_and_error(values: Tensor) -> tuple[float, float]:
-            """Mean over salts and its standard error with salts clustered by target ion."""
-            centred = values - values.mean()
-            clusters = torch.zeros(len(salts.ions), dtype=torch.float64, device=device).index_add_(0, target, centred)
-            return float(values.mean()), float(clusters.square().sum().sqrt() / max(len(values), 1))
-
-        gain, gain_error = mean_and_error(nats[1] - nats[0])
-        content, content_error = mean_and_error(nats[2] - nats[0])
-        out[name] = {
-            "salts": int(usable.sum()),
-            "distinct_targets": int(torch.unique(target).numel()),
-            "true": float(nats[0].mean()),
-            "shuffled": float(nats[1].mean()),
-            "hidden": float(nats[2].mean()),
-            "shuffled_minus_true": gain,
-            "shuffled_minus_true_se": gain_error,
-            "hidden_minus_true": content,
-            "hidden_minus_true_se": content_error,
-        }
-    model.train(was_training)
-    return out
-
-
-@torch.no_grad()
-def partner_recovery(model: IonPairFlow, salts: Salts, repeats: int = 8, batch_size: int = 512, **sampler) -> dict:
-    """How often the sampler returns the true partner of an ion it is given, for each sign.
-
-    One ion of each salt is kept as it is and the other is generated
-    `repeats` times, at the size of the true partner. Reported for
-    "cation_given" and "anion_given": the share of draws that are exactly
-    the true partner, the share that are valid ions, and the number of
-    draws. `sampler` goes to `flow.sample`. With the `none` exchange the
-    kept ion cannot matter, so that model's share is what the partner's
-    size and its frequency in the training data give on their own.
-    """
-    was_training = model.training
-    model.eval()
-    vocab = model.config.vocab()
-    device = salts.cation.device
-    out: dict = {}
-    for name, sign in (("cation_given", 1), ("anion_given", -1)):
-        exact = valid = total = 0
-        for rows in torch.arange(len(salts), device=device).split(batch_size):
-            batch = salts.batch(rows)
-            given = batch.sign == sign
-            wanted = (~given).nonzero()[:, 0].tolist()
-            truth = read_out(batch.atoms, batch.bonds, batch.sign, vocab)
-            for repeat in range(repeats):
-                generator = torch.Generator(device=device).manual_seed(repeat)
-                atoms, bonds = sample(model, batch, fixed=given, generator=generator, **sampler)
-                made = read_out(atoms, bonds, batch.sign, vocab)
-                total += len(wanted)
-                valid += sum(made[row][1] == "ok" for row in wanted)
-                exact += sum(made[row][0] == truth[row][0] for row in wanted)
-        out[name] = {"true_partner": exact / total, "valid": valid / total, "draws": total}
-    model.train(was_training)
-    return out
+    result = {**line, "best_val_loss": best, "trained_parameters": trained, "run": folder.name, "folder": str(folder)}
+    (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result

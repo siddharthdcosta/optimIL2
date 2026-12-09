@@ -34,7 +34,8 @@ import torch
 from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
 from optimil2.data.build.il_molecules import read_table
 from optimil2.data.molgraph import Vocab, decode_il, read_ion
-from optimil2.evaluation import score_salts
+from optimil2.evaluation.denoising import denoise, matched_swaps, pairs_of
+from optimil2.evaluation.generation import score_salts
 from optimil2.model.config import EXCHANGES, Config
 from optimil2.model.data import Batch, SizePrior, State, blank, encode_salts, join, load_salts, read_out
 from optimil2.model.flow import (
@@ -50,7 +51,7 @@ from optimil2.model.flow import (
     sample,
     score,
 )
-from optimil2.model.train import Tally, fit, fixed_batches, forward, partner_information
+from optimil2.model.train import Tally, fit, fixed_batches, forward
 
 SMALL = {"layers": 2, "heads": 2, "width": 64, "pair_width": 16, "amp": False}  # fast on a CPU, every code path
 
@@ -97,6 +98,7 @@ def check_overfit(context: dict) -> dict:
     """1. Train on 32 salts until they are memorised, once per exchange width."""
     salts, device, steps = context["few"], context["device"], context["overfit_steps"]
     held = {"val": fixed_batches(salts, 32)}
+    swaps = matched_swaps(salts, size_tolerance=3)  # 32 salts are too few for partners of exactly equal size
     out, models = {}, {}
     for mode in EXCHANGES:
         settings = {**SMALL, "ion_heads": True, "exchange": mode, "freeze_backbone": False, "lr": 2e-3}
@@ -106,25 +108,25 @@ def check_overfit(context: dict) -> dict:
         model = IonPairFlow(config).to(device)
         with tempfile.TemporaryDirectory() as folder:
             first = float(forward(model, held["val"][0], 0, 0)[0].mean().detach())
-            fit(model, lambda number: iter([salts.batch(torch.arange(32))]), held, Path(folder), log=lambda text: None)
-            model = IonPairFlow.from_checkpoint(Path(folder), device)  # also checks that a checkpoint reloads
-        info = partner_information(model, salts, levels=8)
+            batches = lambda number: iter([salts.batch(torch.arange(32))])
+            run = fit(model, batches, held, Path(folder) / mode, {"phase": "smoke test"}, log=lambda text: None)
+            model = IonPairFlow.from_checkpoint(Path(run["folder"]), device)  # also checks that a checkpoint reloads
+        info = denoise(model, salts, swaps, hidden_shares=(0.9,), draws=8)
+        partner = [info[sign]["0.9"]["partner"]["atom"] for sign in ("cation", "anion")]
         last = float(forward(model, held["val"][0], 0, 0)[0].mean().detach())
         out[mode] = {
             "loss_before": round(first, 4),
             "loss_after": round(last, 4),
-            "true_partner_nats": round((info["cation"]["true"] + info["anion"]["true"]) / 2, 3),
-            "shuffled_minus_true_nats": round(
-                (info["cation"]["shuffled_minus_true"] + info["anion"]["shuffled_minus_true"]) / 2, 3
-            ),
+            "true_partner_nats": round((partner[0]["true"] + partner[1]["true"]) / 2, 3),
+            "swapped_minus_true_nats": round((partner[0]["swapped_minus_true"] + partner[1]["swapped_minus_true"]) / 2, 3),
         }
         models[mode] = model
         assert last < 0.25 * first, f"{mode}: loss only fell from {first:.3f} to {last:.3f}"
     context["overfit"] = models
-    assert out["none"]["shuffled_minus_true_nats"] == 0, "the `none` exchange must not see the partner"
+    assert out["none"]["swapped_minus_true_nats"] == 0, "the `none` exchange must not see the partner"
     for mode in EXCHANGES[1:]:
-        gain = out[mode]["shuffled_minus_true_nats"]
-        assert gain > 1.0, f"{mode}: a memorised salt should be much worse with the wrong partner, got {gain} nats"
+        gain = out[mode]["swapped_minus_true_nats"]
+        assert gain > 0.03, f"{mode}: a memorised ion should be worse with the wrong partner, got {gain} nats per hidden atom"
         assert out[mode]["loss_after"] < out["none"]["loss_after"], f"{mode} should fit better than no exchange"
     return out
 
@@ -379,18 +381,16 @@ def check_sampler(context: dict) -> dict:
     device, salts, config = context["device"], context["few"], context["config"]
     model = context["overfit"]["vector"]
     prior = SizePrior.from_salts(salts, smoothing=0.0)
-    known = {(salts.ions.smiles[c], salts.ions.smiles[a]) for c, a in zip(salts.cation.tolist(), salts.anion.tolist())}
-    known = {(read_ion(c).smiles, read_ion(a).smiles) for c, a in known}
+    known = {(read_ion(c).smiles, read_ion(a).smiles) for c, a in pairs_of(salts)}
     out = {}
-    keep = ("valid_cations", "valid_anions", "valid_salts", "known_salts")
 
     def draw(count: int, seed: int, **settings) -> dict:
-        """Counts per 1,000 draws. Every draw must be a readable ion or a recorded failure, for both signs."""
+        """Counts of valid draws. Every draw must be a readable ion or a recorded failure, for both signs."""
         scores = score_salts(generate(model, prior, count, seed=seed, **settings), known)
         for sign in ("cation", "anion"):
-            accounted = scores[f"valid_{sign}s"] + sum(scores["failures"][sign].values())
-            assert abs(accounted - 1000) < 1, f"{settings}: {1000 - accounted:.0f} {sign} draws per 1,000 unaccounted for"
-        return {**{name: scores[name] for name in keep}, "failures": scores["failures"]}
+            accounted = scores["valid"][f"{sign}s"] + sum(scores["failures"][sign].values())
+            assert accounted == count, f"{settings}: {count - accounted} of {count} {sign} draws unaccounted for"
+        return {**scores["valid"], "training_pairs": scores["novelty"]["training_pair"], "failures": scores["failures"]}
 
     for steps in (32, 64, 128):
         out[f"{steps} steps"] = draw(256, steps, steps=steps)

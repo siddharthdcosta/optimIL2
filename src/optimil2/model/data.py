@@ -239,6 +239,20 @@ def load_ions(folder: Path, split: str) -> tuple[Ions, Vocab]:
     return Ions(tensors["x"], tensors["e"], tensors["sign"]), Vocab.load(folder / "vocab.json")
 
 
+def check_numbering(vocab: Vocab, folder: Path) -> None:
+    """Raise if the IL build in `folder` numbers its classes differently from `vocab`.
+
+    A PubChem ion build takes its numbering from the IL collection it was
+    filtered against (build_data.py --reference). Weights trained on it read
+    another collection's graphs as the wrong atoms, without any error.
+    """
+    if not vocab.covers(Vocab.load(folder / "vocab.json")):
+        raise ValueError(
+            f"{folder} numbers its atom classes differently from the model. Pass the --source "
+            "that the PubChem ions were filtered against (build_data.py --reference)."
+        )
+
+
 def load_salts(folder: Path, split: str) -> Salts:
     """One split of the real ILs (data/build/IL/graphs/), each graph cut into its cation and its anion.
 

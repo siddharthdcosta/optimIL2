@@ -72,9 +72,10 @@ from rdkit import Chem, rdBase
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from optimil2.data.build.il_molecules import IL_SOURCES
 from optimil2.data.molgraph import encode, read_ion
-from optimil2.model.config import Config, load_checkpoint
-from optimil2.model.data import PAD, Batch, SizePrior, State, blank, read_out
+from optimil2.model.config import Config, find_run, load_checkpoint
+from optimil2.model.data import PAD, Batch, SizePrior, State, blank, check_numbering, read_out
 from optimil2.model.modules.backbone import Backbone, connected
 from optimil2.model.modules.ion_heads import IonHeads
 
@@ -632,7 +633,7 @@ def generate(
     Sizes come from `prior` and depend on `seed` alone, so two models
     sampled with the same seed are asked for the same sizes. `sampler` is
     passed to `sample` (steps, guidance, constrain, connect, valence, order,
-    reveal, temperature). The result is what evaluation.score_salts counts.
+    reveal, temperature). The result is what evaluation.generation.score_salts counts.
     """
     device = next(model.parameters()).device
     was_training = model.training
@@ -691,3 +692,16 @@ def complete(
     model.train(was_training)
     return reads
 
+
+def open_checkpoint(name: str, source: str, device: str | torch.device = "cpu") -> tuple[IonPairFlow, Path]:
+    """The model of the run `name` (config.find_run) in eval mode, and the graph build of the IL collection `source`.
+
+    For every script that samples from or scores a trained model against the
+    real ILs. Raises ValueError if the checkpoint numbers its atom classes
+    differently from that collection: it would read every IL as the wrong
+    atoms (data.check_numbering).
+    """
+    model = IonPairFlow.from_checkpoint(find_run(name), device).eval()
+    graphs = IL_SOURCES[source][1] / "graphs"
+    check_numbering(model.config.vocab(), graphs)
+    return model, graphs

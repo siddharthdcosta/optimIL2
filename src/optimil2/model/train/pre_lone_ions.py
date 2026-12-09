@@ -24,7 +24,7 @@ from torch import Tensor
 from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
 from optimil2.data.build.ion_graphs import ION_GRAPHS_DIR
 from optimil2.model.config import Config
-from optimil2.model.data import LoneIons, SizePrior, epoch, load_ions, load_salts
+from optimil2.model.data import LoneIons, SizePrior, check_numbering, epoch, load_ions, load_salts
 from optimil2.model.flow import IonPairFlow
 from optimil2.model.train import fit, fixed_batches
 
@@ -66,6 +66,7 @@ def train(
     source = LoneIons(ions.to(device))
     validation = {"val": fixed_batches(LoneIons(held_out.to(device)), 2 * config.batch_size)}
     if il is not None and (il / "val.pt").exists():
+        check_numbering(vocab, il)
         real = load_salts(il, "val").to(device).lone()
         validation["il_ions"] = fixed_batches(real, 2 * config.batch_size)
 
@@ -74,4 +75,5 @@ def train(
         for chunk in epoch(source.sizes[rows], config.batch_size, config.seed, number):
             yield source.batch(rows[chunk.to(rows.device)])
 
-    return fit(model, batches, validation, out, size_prior=SizePrior.from_ions(ions).joint, data=str(data))
+    identity = {"phase": "pre_lone_ions", "data": str(data), "limit": limit}
+    return fit(model, batches, validation, out, identity, size_prior=SizePrior.from_ions(ions).joint)

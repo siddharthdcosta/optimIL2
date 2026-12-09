@@ -28,6 +28,7 @@ from torch import Tensor
 from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
 from optimil2.data.build.il_molecules import read_table
 from optimil2.data.molgraph import Rejected, read_ion
+from optimil2.model.config import start_run
 from optimil2.model.modules.property_predictor import MeltingPredictor, describe_salts
 from optimil2.paths import IL_PAIRS
 
@@ -83,7 +84,7 @@ def fit_member(member: torch.nn.Module, inputs: Tensor, target: Tensor, settings
 def train(
     out: Path, pairs: Path = IL_PAIRS, il: Path = IL_GRAPHS_DIR, device: str = "cpu", **settings
 ) -> dict:
-    """Train the scorer and leave model.pt and result.json in `out`. Returns the held-out errors.
+    """Train the scorer and leave model.pt and result.json in its run folder, `<out>_<key>`. Returns the held-out errors.
 
     `pairs` is the catalogue table with the melting reports; `il` is the IL
     graph build, read only for which cations are held out. `settings`
@@ -117,9 +118,10 @@ def train(
         "spread_error_correlation": float(torch.corrcoef(torch.stack([spread, (mean - val_y).abs()]))[0, 1]),
         "settings": settings,
     }
-    out.mkdir(parents=True, exist_ok=True)
-    torch.save({"weights": model.state_dict(), "settings": settings}, out / "model.pt")
-    (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    folder = start_run(out, settings, phase="predictor", pairs=str(pairs), il=str(il))
+    result |= {"run": folder.name, "folder": str(folder)}
+    torch.save({"weights": model.state_dict(), "settings": settings}, folder / "model.pt")
+    (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
 

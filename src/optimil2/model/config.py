@@ -5,11 +5,24 @@ enough to rebuild a model, continue training it in the next phase, or sample
 from it. Phases chain through checkpoints: lone ions, then PubChem salt
 pairs, then the real ILs, each starting from the folder the last one wrote.
 
-    data/model/<name>/config.json   the Config, readable without torch
-    data/model/<name>/model.pt      weights, plus what the phase recorded (step, losses, size prior)
-    data/model/<name>/log.jsonl     one line per evaluation, written as training runs
+    data/model/<name>_<key>/run.json      what the run is: phase, data, the run it started from, code version
+    data/model/<name>_<key>/config.json   the Config, readable without torch
+    data/model/<name>_<key>/model.pt      weights, plus what the phase recorded (step, losses, size prior)
+    data/model/<name>_<key>/log.jsonl     one line per validation, written as training runs
+    data/model/<name>_<key>/result.json   the last line of the log and the best validation loss
+    data/model/<name>_<key>/eval/         reports of optimil2.evaluation
 
 Decisions:
+- A run's folder is the name it was given plus a key: the first 8 hex digits
+  of a hash of its whole Config and of what else sets it apart (`run_key`):
+  the phase, the data, the run it started from. Any change of architecture,
+  setting, seed, data or parent therefore gets its own folder, and nothing
+  has to be remembered to keep two runs apart. The same run repeated gets the
+  same key and replaces itself. Because the parent's folder name is part of
+  the key, a change in pretraining carries through to every run after it.
+- A run is asked for by its name wherever that is unambiguous (`find_run`):
+  `--start pre_pairs` finds `pre_pairs_3f9a1c20` when it is the only one,
+  and otherwise lists the candidates to choose from.
 - The vocabulary lives in the Config (`atom_symbols`, `atom_charges`,
   `bond_names`) instead of beside it. The network needs the formal charge of
   every atom class to compute an ion's remaining charge, and a sampler needs
@@ -24,14 +37,19 @@ Decisions:
 """
 
 import argparse
+import hashlib
 import json
+import os
+import socket
+import subprocess
+import time
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 import torch
 
 from optimil2.data.molgraph import AtomClass, Vocab
-from optimil2.paths import DATA
+from optimil2.paths import DATA, ROOT
 
 MODEL_DIR = DATA / "model"
 EXCHANGES = ("none", "vector", "four", "atoms")
@@ -144,6 +162,56 @@ def save_checkpoint(folder: Path, config: Config, weights: dict, **recorded) -> 
     stage.replace(folder / "model.pt")
 
 
+def run_key(config: "Config | dict", **identity) -> str:
+    """Eight hex digits that name a run: a hash of its settings and of what else sets it apart."""
+    settings = asdict(config) if isinstance(config, Config) else config
+    text = json.dumps({"config": settings, "identity": identity}, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
+def start_run(base: Path, config: "Config | dict", **identity) -> Path:
+    """Create the folder of a run named `base.name` and write its run.json. Returns the folder, `<base>_<key>`.
+
+    `identity` is what sets the run apart beyond its settings, and all of it
+    goes into the key. Where and when it ran and the version of the code are
+    recorded too, but are not part of the key.
+    """
+    key = run_key(config, **identity)
+    folder = base.with_name(f"{base.name}_{key}")
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def git(*arguments: str) -> str | None:
+        done = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True, text=True)
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    record = {
+        "run": folder.name,
+        "name": base.name,
+        "key": key,
+        **identity,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "host": socket.gethostname(),
+        "slurm_job": os.environ.get("SLURM_JOB_ID"),
+        "git_commit": git("rev-parse", "HEAD"),
+        "git_uncommitted_changes": bool(git("status", "--porcelain", "--untracked-files=no")),
+    }
+    (folder / "run.json").write_text(json.dumps(record, indent=2, default=str) + "\n")
+    return folder
+
+
+def find_run(name: str) -> Path:
+    """The folder of the run called `name`: its full folder name, or its name alone when one run has it."""
+    exact = MODEL_DIR / name
+    if exact.is_dir():
+        return exact
+    found = sorted(path for path in MODEL_DIR.glob(f"{name}_*") if path.is_dir() and len(path.name) == len(name) + 9)
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise FileNotFoundError(f"no run called {name} under {MODEL_DIR}")
+    raise ValueError(f"several runs are called {name}; pass one of: {', '.join(path.name for path in found)}")
+
+
 def load_config(folder: Path) -> Config:
     """The Config of a checkpoint folder. Settings added since it was written take their defaults."""
     saved = json.loads((folder / "config.json").read_text())
@@ -177,3 +245,24 @@ def flag_settings(args: argparse.Namespace) -> dict:
     """The Config settings that were given on the command line, and only those."""
     names = [setting.name for setting in fields(Config) if setting.name not in VOCABULARY]
     return {name: getattr(args, name) for name in names if getattr(args, name, None) is not None}
+
+
+def add_sampler_flags(parser: argparse.ArgumentParser) -> None:
+    """Give `parser` the flags of the sampler (flow.sample), for every script that draws salts."""
+    group = parser.add_argument_group("sampler")
+    group.add_argument("--seed", type=int, default=0)
+    group.add_argument("--steps", type=int, default=None, help="sampler steps (default: the checkpoint's, 64)")
+    group.add_argument("--guidance", type=float, default=1.0, help="partner-contrast guidance strength; 1 is off")
+    group.add_argument("--constrain", action="store_true", help="hard charge-budget rule")
+    group.add_argument("--connect", action="store_true", help="rule that keeps every ion in one piece")
+    group.add_argument("--valence", action="store_true", help="rule that keeps every atom within its valence")
+    group.add_argument("--order", default="together", choices=["together", "cation_first", "anion_first"],
+                       help="which ion is generated first; ignored when one ion is given")
+    group.add_argument("--reveal", default="random", choices=["random", "certain"])
+    group.add_argument("--temperature", type=float, default=1.0)
+
+
+def sampler_settings(args: argparse.Namespace, given: bool = False) -> dict:
+    """The sampler flags as keyword arguments of flow.sample. `given` drops the order: one ion is already there."""
+    names = ("steps", "guidance", "constrain", "connect", "valence", "reveal", "temperature") + (() if given else ("order",))
+    return {name: getattr(args, name) for name in names}

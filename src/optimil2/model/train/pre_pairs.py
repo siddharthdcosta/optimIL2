@@ -64,5 +64,5 @@ def train(
         for rows in epoch(training.sizes, config.batch_size, config.seed, number):
             yield training.batch(rows)
 
-    recorded = {"size_prior": SizePrior.from_salts(training).joint, "data": str(data), "start": str(start)}
-    return fit(model, batches, validation, out, **recorded)
+    identity = {"phase": "pre_pairs", "data": str(data), "start": start.name, "pairs": pairs, "val_fraction": val_fraction}
+    return fit(model, batches, validation, out, identity, size_prior=SizePrior.from_salts(training).joint)

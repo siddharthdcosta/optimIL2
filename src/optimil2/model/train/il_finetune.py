@@ -27,7 +27,7 @@ import torch
 from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
 from optimil2.data.molgraph import Vocab
 from optimil2.model.config import Config
-from optimil2.model.data import SizePrior, epoch, join, load_salts
+from optimil2.model.data import SizePrior, check_numbering, epoch, join, load_salts
 from optimil2.model.flow import IonPairFlow
 from optimil2.model.train import fit, fixed_batches
 
@@ -57,6 +57,7 @@ def train(out: Path, start: Path | None, data: Path = IL_GRAPHS_DIR, device: str
         model = IonPairFlow(Config.for_vocab(Vocab.load(data / "vocab.json"), **settings)).to(device)
     else:
         model = IonPairFlow.from_checkpoint(start, device, **settings)
+        check_numbering(model.config.vocab(), data)
     config = model.config
     torch.manual_seed(config.seed)
     training, held_out = load_salts(data, "train").to(device), load_salts(data, "val").to(device)
@@ -76,5 +77,5 @@ def train(out: Path, start: Path | None, data: Path = IL_GRAPHS_DIR, device: str
             yield from epoch(lone.sizes, extra, config.seed + 1, number * 1_000 + again)
             again += 1
 
-    recorded = {"size_prior": SizePrior.from_salts(training).joint, "data": str(data), "start": str(start)}
-    return fit(model, batches, validation, out, **recorded)
+    identity = {"phase": "il_finetune", "data": str(data), "start": start.name if start else None}
+    return fit(model, batches, validation, out, identity, size_prior=SizePrior.from_salts(training).joint)
