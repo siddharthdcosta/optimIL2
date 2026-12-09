@@ -160,6 +160,11 @@ def _ratio(values: Tensor, weights: Tensor, clusters: Tensor, count: int) -> tup
     return estimate, float(sums.square().sum().sqrt()) / total
 
 
+def _f1(bonded: float, guessed: float, both: float) -> float:
+    """F1 of "these two atoms are bonded" from the true bonds, the predicted bonds and those in both."""
+    return 2 * both / max(bonded + guessed, 1)
+
+
 @torch.no_grad()
 def denoise(
     model: IonPairFlow,
@@ -178,6 +183,9 @@ def denoise(
         atom_nats_per_label        cross-entropy per hidden atom, true partner in view
         bond_nats_per_label        the same per hidden atom pair
         bond_precision, bond_recall, bond_f1, bond_type_accuracy
+        partner_hidden             the two cross-entropies and the bond F1 on
+                                   the same hidden labels with the partner
+                                   fully hidden: the ion on its own
         partner                    on the salts with a substitute: `eligible`
                                    of them, with `distinct_targets` different
                                    target ions; then for "atom" and "bond"
@@ -199,7 +207,7 @@ def denoise(
         for index, share in enumerate(hidden_shares):
             nats = torch.zeros(3, 2, count, dtype=torch.float64, device=device)  # partner shown, (atom, bond), salt
             hidden = torch.zeros(2, count, dtype=torch.float64, device=device)  # hidden labels: (atom, bond), salt
-            bonds = torch.zeros(4, dtype=torch.float64, device=device)
+            bonds = torch.zeros(3, 4, dtype=torch.float64, device=device)  # partner shown, the four bond counts
             for rows in torch.arange(count, device=device).split(batch_size):
                 true, other = salts.batch(rows), swapped.batch(rows)
                 mine = (torch.arange(len(true), device=device) & 1) == side
@@ -214,11 +222,11 @@ def denoise(
                         terms = score(_logits(model, view), batch, view, config)
                         nats[which, 0, rows] += terms.atom[mine].double()
                         nats[which, 1, rows] += terms.bond[mine].double()
+                        bonds[which] += terms.bond_counts[mine].sum(0).double()
                         if which == 0:
                             hidden[0, rows] += terms.hidden_atoms[mine].double()
                             hidden[1, rows] += terms.hidden_bonds[mine].double()
-                            bonds += terms.bond_counts[mine].sum(0).double()
-            bonded, guessed, both, right = bonds.tolist()
+            bonded, guessed, both, right = bonds[0].tolist()
             precision, recall = both / max(guessed, 1), both / max(bonded, 1)
             partner: dict = {"eligible": int(eligible.sum()), "distinct_targets": int(torch.unique(target[eligible]).numel())}
             for label, kind in enumerate(("atom", "bond")):
@@ -240,8 +248,13 @@ def denoise(
                 "bond_nats_per_label": float(nats[0, 1].sum() / hidden[1].sum().clamp(min=1)),
                 "bond_precision": precision,
                 "bond_recall": recall,
-                "bond_f1": 2 * precision * recall / max(precision + recall, 1e-12),
+                "bond_f1": _f1(bonded, guessed, both),
                 "bond_type_accuracy": right / max(bonded, 1),
+                "partner_hidden": {
+                    "atom_nats_per_label": float(nats[HIDDEN, 0].sum() / hidden[0].sum().clamp(min=1)),
+                    "bond_nats_per_label": float(nats[HIDDEN, 1].sum() / hidden[1].sum().clamp(min=1)),
+                    "bond_f1": _f1(*bonds[HIDDEN, :3].tolist()),
+                },
                 "partner": partner,
             }
     model.train(was_training)
