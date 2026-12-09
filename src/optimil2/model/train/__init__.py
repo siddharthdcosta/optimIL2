@@ -24,6 +24,8 @@ Decisions:
 - Whether the exchange carries anything is measured, not read off a gate:
   `partner_information` scores the same ion under the same masks with its
   true partner, with another salt's partner and with its partner hidden.
+  `partner_recovery` asks the same of the sampler: given one ion of a salt,
+  how often does it return the other.
 """
 
 import json
@@ -37,8 +39,8 @@ import torch
 from torch import Tensor
 
 from optimil2.model.config import Config, save_checkpoint
-from optimil2.model.data import Batch, LoneIons, Salts, State
-from optimil2.model.flow import IonPairFlow, Terms, corrupt, draw_times, hide, objective, score
+from optimil2.model.data import Batch, LoneIons, Salts, State, read_out
+from optimil2.model.flow import IonPairFlow, Terms, corrupt, draw_times, hide, objective, sample, score
 
 VALIDATION_SEED = 20_261_208  # keeps validation masks apart from every training seed
 
