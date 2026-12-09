@@ -373,6 +373,17 @@ def most_certain(
     return chosen[:, :width], chosen[:, width:].view(count, width, width)
 
 
+def restrict(probabilities: Tensor, allowed: Tensor) -> Tensor:
+    """`probabilities` (..., classes) with the classes not `allowed` removed and the rest renormalised.
+
+    Where the network gave the allowed classes no weight at all, they share it evenly.
+    """
+    kept = probabilities * allowed
+    total = kept.sum(-1, keepdim=True)
+    even = allowed / allowed.sum(-1, keepdim=True).clamp(min=1)
+    return torch.where(total > 0, kept / total.clamp(min=1e-30), even)
+
+
 def keep_whole(bonds: Tensor, before: Tensor, mask: Tensor, probabilities: Tensor, last: Tensor) -> Tensor:
     """Take back what a sampler step did that leaves an ion unable to end up in one piece; returns the bonds.
 
