@@ -590,8 +590,8 @@ def generate(
 
     Sizes come from `prior` and depend on `seed` alone, so two models
     sampled with the same seed are asked for the same sizes. `sampler` is
-    passed to `sample` (steps, guidance, constrain, connect, order, reveal,
-    temperature). The result is what evaluation.score_salts counts.
+    passed to `sample` (steps, guidance, constrain, connect, valence, order,
+    reveal, temperature). The result is what evaluation.score_salts counts.
     """
     device = next(model.parameters()).device
     was_training = model.training
