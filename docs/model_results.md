@@ -4,8 +4,8 @@ Results of the model in `src/optimil2/model/`, written as they arrive. Every num
 **measured** on this machine (one RTX PRO 4500, 32 GB) unless a line says otherwise. Counts of
 generated molecules are per 1,000 draws. One draw is one salt: a cation and an anion.
 
-Last updated: 2026-12-08 23:10 UTC. Five of seven backbone variants are finished; the exchange
-ladder (phases 2 and 3) is training. Rows marked *running* are not final.
+Last updated: 2026-12-09 01:15 UTC. Running now: three combined backbones, and two more seeds
+of the `none` and `vector` models.
 
 ## Where things stand
 
@@ -13,8 +13,10 @@ ladder (phases 2 and 3) is training. Rows marked *running* are not final.
 |---|---|
 | Does the code work end to end? | Yes. Checks 2-8 of the smoke test pass on the full data; the overfit and sampler checks pass with the caveats below. All three training phases, the melting-point scorer, `evaluate.py` and `sample.py` have run. |
 | Does the loss go down? | Yes, in every phase run so far (tables below). |
-| Does the exchange carry partner information? | Yes on 32 memorised salts: a shuffled partner costs 4.0-4.7 nats per ion for `vector`, `four` and `atoms`, 0 for `none`. Not yet measured on the full data. |
-| Are the samples valid molecules? | Mostly. The best single-ion backbone gives 736 valid salts per 1,000 draws at 64 sampler steps and 815 at 256 (both ions valid; about 90% of single ions). The failures are ions left in several pieces and atoms over their valence. |
+| Does the exchange carry partner information? | Yes. On held-out ILs a shuffled partner costs 0.34 ± 0.13 nats per cation and 0.53 ± 0.15 per anion against the true one, and exactly 0 with `none`. One vector is enough; four vectors or atom-level attention are no better. The effect on the loss is small (0.003). |
+| Are the samples valid molecules? | Mostly. Single-ion backbone: 815 valid salts per 1,000 draws (256 steps). After training on the real ILs: 688 (128 steps), and 794 with the charge and connection rules on. Generated salts look like ionic liquids. |
+| Does pretraining help? | Yes: validation loss on held-out ILs 0.5467 against 0.5636 for an IL-only model, and 583-605 valid salts per 1,000 against 479. |
+| Is the brief's recipe right? | Not the learning rates. Phase 1 wants 1e-3 (brief: 1e-4) and phase 3 wants 3e-4 with the backbone training (brief: 1e-5, frozen). |
 | What limits it? | The network could not tell how the revealed bonds connect two atoms. Two inputs that say so (`--walk-steps 12`, `--tree-feature`) raise valid salts from 709 to 815 per 1,000. A clock input does nothing. |
 
 ## Data used
@@ -132,8 +134,8 @@ draws with sizes drawn from the training ILs; a salt is valid when both of its i
 | `lone_walk` | `--walk-steps 12` | 0.6186 | 0.7044 | 0.121 / 0.062 | 697 | 779 |
 | `lone_tree` | `--tree-feature` | 0.6198 | 0.7056 | 0.123 / 0.065 | 701 | 815 |
 | `lone_walk_tree` | both | **0.6181** | 0.7084 | **0.119 / 0.056** | **736** | **815** |
-| `lone_8x8` | `--layers 8 --heads 8` | *running* | | | | |
-| `lone_walk_pool` | walk + `--pair-pooling` | *running* | | | | |
+| `lone_8x8` | `--layers 8 --heads 8` | 0.6150 | 0.7021 | 0.121 / 0.076 | 675 | 754 |
+| `lone_walk_pool` | walk + `--pair-pooling` | 0.6178 | 0.7027 | 0.122 / 0.059 | 725 | 808 |
 
 "Bond error" is the cross-entropy in nats per hidden bond label of the held-out IL cations
 when that share of all labels is revealed.
@@ -147,6 +149,8 @@ Why the invalid ions were invalid, per 1,000 draws at 256 steps:
 | `lone_walk` | 88 | 20 | 7 | 72 | 24 | 17 |
 | `lone_tree` | 51 | 34 | 5 | 44 | 40 | 21 |
 | `lone_walk_tree` | 53 | 41 | 2 | 42 | 34 | 23 |
+| `lone_8x8` | 115 | 25 | 6 | 82 | 18 | 16 |
+| `lone_walk_pool` | 58 | 23 | 6 | 50 | 29 | 35 |
 
 What this says:
 
@@ -162,7 +166,14 @@ What this says:
   out in pieces (142 to 51 per 1,000 cations), which is what it was designed for.
 - **Both together: +90 at 64 steps, +106 at 256**, and the lowest late bond error. This is the
   backbone the later phases start from.
+- **Twice the depth and heads (no extra inputs): +29 at 64 steps, +45 at 256**, for twice the
+  parameters and 60% more time. It has the lowest loss of all (0.6150) and still leaves 115
+  cations per 1,000 in pieces: capacity does not replace the missing input.
+- **Pair pooling on top of walk features: +28 and +29**, about what the tree feature adds to
+  walk features. It halves the cations in pieces (88 to 58) by a different route.
 - More sampler steps help every variant: mostly by removing valence failures.
+- Three combinations are training now: walk + tree with 8 layers, with pair pooling, and with
+  both (`lone_wt_8x8`, `lone_wt_pool`, `lone_wt_pool_8x8`).
 
 The remaining failures at 256 steps are about 5% of ions in pieces and 4% over valence.
 
@@ -173,29 +184,168 @@ Repeating one evaluation of 500 draws: 600 and 620 for two seeds, 586 and 580 fo
 512 and 32. So a difference of 40 between two rows of 500 draws is noise; for 1,000 draws the
 standard error of a count near 700 is about 15.
 
+**Observation, one run, not explained:** three successive best-validation checkpoints of
+`lone_walk` (steps 4,000, about 12,000 and 14,000), sampled the same way with 500 draws, gave
+402, 180 and 586 valid salts per 1,000 while their validation losses were 0.637, 0.630 and
+0.629. Validity can swing between checkpoints that the loss cannot tell apart, at least while
+the learning rate is high. `Config.ema` (a running average of the weights, off by default) was
+added to test whether averaging removes this; it has not been tested yet.
+
+## Phase 2: ion heads on PubChem salts
+
+`pre_pairs.py`, backbone `lone_walk_tree` frozen, 10,000 steps, 40,000 PubChem salts, validation
+salts held out by cation. About 100,000 parameters train (adapters and exchange).
+
+| Exchange | Val loss | Cation loss | Anion loss |
+|---|---|---|---|
+| `none` (adapters only) | 0.5763 | 0.5019 | 0.6506 |
+| `vector` | **0.5656** | 0.4998 | **0.6314** |
+| `four` | 0.5669 | 0.4999 | 0.6339 |
+| `atoms` | 0.5677 | 0.5001 | 0.6354 |
+
+Before training the loss was 0.602-0.605 for all four. Letting the ions see each other is worth
+0.011 on PubChem salts, nearly all of it on the anion side: knowing the cation helps predict the
+anion, not the reverse. One vector carries all of it; four vectors or atom-level attention add
+nothing.
+
+## Phase 3: the real ionic liquids
+
+`il_finetune.py`, 6,000 steps, batch 128 salts plus 32 lone ions. Validation is on the 386
+held-out ILs, whose cations no training salt contains. "Partner worth" is how many nats per ion
+a shuffled partner costs against the true one (`partner_information`), cation / anion, with its
+standard error. Generation: 1,000 draws, 64 sampler steps.
+
+### The training recipe matters more than the exchange
+
+All with `vector`, starting from `pairs_vector`:
+
+| Run | Backbone | Peak lr (heads x10) | Val loss | Partner worth | Valid salts |
+|---|---|---|---|---|---|
+| `il_vector` (the brief's recipe) | frozen | 1e-5 | 0.5845 | 0.10 ± 0.08 / 0.04 ± 0.03 | 582 |
+| `il_vector_fr_1e-4` | frozen | 1e-4 | 0.5625 | 0.28 ± 0.12 / 0.29 ± 0.07 | 558 |
+| `il_vector_ft_1e-5` | trained | 1e-5 | 0.5757 | 0.11 ± 0.08 / 0.06 ± 0.03 | 586 |
+| `il_vector_ft_1e-4` | trained | 1e-4 | 0.5500 | 0.31 ± 0.12 / 0.38 ± 0.09 | 605 |
+| `il_vector_ft_3e-4` | trained | 3e-4 | **0.5467** | 0.34 ± 0.13 / 0.53 ± 0.15 | 583 |
+| `il_nopairs` (phase 2 skipped) | frozen | 1e-5 | 0.5916 | 0.10 ± 0.08 / 0.00 ± 0.02 | 585 |
+| `il_scratch` (no pretraining at all) | trained | 1e-3 | 0.5636 | 0.53 ± 0.19 / 0.31 ± 0.10 | 479 |
+
+- **The brief's learning rate (1e-5) is too low.** At 1e-5 the loss was still falling at the
+  end, frozen or not, and the model had learned almost nothing about pairing. Thirty times
+  higher with the backbone training gives the best model, 0.5467.
+- **Freezing the backbone costs 0.016** at the better rate (0.5625 against 0.5467).
+- **Pretraining helps.** The best pretrained model beats the IL-only model by 0.017 in loss
+  (0.5467 against 0.5636) and gives 583-605 valid salts per 1,000 against 479.
+- **Phase 2 helps a little** under the brief's recipe: 0.5845 with it, 0.5916 without.
+- At the low rate the true partner was worth *less* than a hidden one (-0.10 ± 0.04 nats): the
+  exchange still spoke PubChem. At the higher rates the sign is right.
+
+### Exchange width, with the better recipe
+
+Backbone trained, peak lr 3e-4, each starting from its own phase-2 checkpoint:
+
+| Exchange | Val loss | Cation loss | Anion loss | Partner worth | Valid salts |
+|---|---|---|---|---|---|
+| `none` | 0.5495 | 0.4841 | 0.6149 | 0 / 0 (exactly) | 640 |
+| `vector` | **0.5467** | 0.4847 | **0.6086** | 0.34 ± 0.13 / 0.53 ± 0.15 | 583 |
+| `four` | 0.5488 | 0.4844 | 0.6133 | 0.28 ± 0.11 / 0.52 ± 0.14 | 605 |
+| `atoms` | 0.5523 | 0.4856 | 0.6190 | 0.20 ± 0.10 / 0.23 ± 0.06 | 593 |
+
+And with the brief's recipe (frozen, 1e-5): `none` 0.5808, `vector` 0.5845, `four` 0.5838,
+`atoms` 0.5818, partner worth 0.04-0.13.
+
+- **The exchange carries real information about the partner**: 0.3 nats per cation and 0.5 per
+  anion on salts whose cations the model never saw, three to four standard errors from zero,
+  and exactly zero for `none` as it must be.
+- **It moves the validation loss by 0.003** (0.5495 to 0.5467), all of it on the anion. That is
+  small. Two more seeds of `none` and `vector` are training to say whether it is more than
+  noise.
+- **Wider is not better.** One vector does as well as four; atom-level attention does worse,
+  in loss and in partner worth. Real ILs pair a few common anions with many cations, so there
+  is not much to say about a partner beyond a summary.
+- Valid salts per 1,000 differ by up to 57 between widths with a noise of about 20 each;
+  `none` being highest may be real (the exchange is one more thing that can be wrong early in
+  sampling) and is checked by the seeds.
+
+### What the best IL model generates
+
+`il_vector_ft_3e-4`, 1,000 draws at 256 steps: 837 valid cations, 766 valid anions, 639 valid
+salts, 636 distinct. Of those: 13 are training salts, 38 are new pairings of two training
+ions, 397 have one ion that is not in the training ILs, 188 have two. 6 of the 96 held-out
+cations and 2 of the 386 held-out salts were generated without ever being seen. Examples:
+
+```
+CCCC[N+](CC)(CC)CCC . NCCCC(=O)[O-]
+CCC[N+](C)(C)CCCO . N#C[N-]C#N
+CCCCCCC[N+](C)(C)CCC . [NH-]S(=O)(=O)C(F)S(=O)(=O)S(F)(F)(F)(F)F
+CCn1cc[n+](C)n1 . O=[N+]([O-])[O-]
+C=CC[N+](C)(C)CC . CCO[PH](=O)[O-]
+CCCCCCCCCCCC(CCCC)CCC[n+]1ccc(C)cc1 . CC1CC(C(=O)[O-])CC1C
+```
+
+These are recognisably ionic liquids: quaternary ammonium, imidazolium and pyridinium cations
+with alkyl chains, and dicyanamide, nitrate, carboxylate and sulfonyl anions.
+
+Validity is lower than the backbone's own (815 at 256 steps) because IL ions are harder for
+this kind of model than PubChem ions: long alkyl chains of interchangeable CH2 groups must end
+up as one path (cations in pieces: 123 per 1,000), and perfluorinated anions put four or five
+neighbours on one carbon (anions over valence: 94 per 1,000; of 98 such anions, 38 had a
+carbon with five single bonds).
+
 ## Sampler settings
 
-Measured on the walk-features checkpoint of step 14,000, 500 draws, 64 steps.
+On `il_vector_ft_3e-4`, 1,000 draws each, same seed and sizes.
 
-| Setting | Valid salts | Note |
-|---|---|---|
-| default (random reveal, temperature 1) | 600 | |
-| last steps reveal fewer labels each, share revealed = 1 - (1 - k/K)^2 | 588 | no gain |
-| same, exponent 3 | 546 | worse: the first steps reveal too much at once |
-| same, exponent 5 | 514 | worse; valence failures up from 86 to 138 |
+| Setting | Valid cations | Valid anions | Valid salts | Note |
+|---|---|---|---|---|
+| 32 steps | 770 | 677 | 526 | |
+| 64 steps (default) | 802 | 724 | 583 | second seed: 597 |
+| 128 steps | 869 | 780 | 688 | |
+| 256 steps | 837 | 766 | 639 | not better than 128 |
+| temperature 0.9 | 795 | 733 | 588 | |
+| temperature 0.8 | 813 | 729 | 601 | fewer valence failures, more ions in pieces |
+| temperature 0.7 | 770 | 727 | 560 | cations in pieces 147 -> 202 |
+| most certain first | 705 | 693 | 494 | worse: valence failures 38 -> 174 (cations) |
+| charge constraint | 811 | 750 | 610 | charge failures 13 and 20 -> 0 |
+| guidance 1.5 | 797 | 722 | 580 | |
+| guidance 2 | 787 | 708 | 570 | |
+| guidance 3 | 775 | 652 | 529 | |
+| cation first, then anion | 818 | 729 | 596 | twice the network calls |
+| anion first, then cation | 832 | 742 | 625 | twice the network calls |
 
-The bent clock was removed from the code again. The independence of labels revealed in the same
-step hurts early as much as late.
+- **Steps**: 32 is too few; 128 is the best trade. 256 was not better than 128 here (639
+  against 688, about two standard errors), although it was for every single-ion backbone.
+- **Temperature and most-certain-first do not help.** Sharper predictions lean towards "no
+  bond", the majority class, and leave more ions in pieces.
+- **Guidance does not help**: validity falls steadily, and neither the number of training
+  salts reproduced (16, 15, 14, 10 for guidance 1, 1.5, 2, 3) nor the held-out salts found
+  goes up.
+- **The charge constraint does what it says** and costs nothing in validity.
+- Finishing one ion before starting the other is no worse and possibly a little better.
 
-Most-certain-first reveal and temperature below 1 were tried only on moving checkpoints so far
-and are not reported; they are rerun on the finished backbones.
+A bent clock (later steps reveal fewer labels) was also tried, on an early single-ion
+checkpoint, 500 draws: 600 valid salts with the uniform clock, 588, 546 and 514 with exponents
+2, 3 and 5. It was removed from the code.
 
-**Observation, one run, not yet explained:** three successive best-validation checkpoints of
-`lone_walk` (steps 4,000, about 12,000 and 14,000), sampled the same way, gave 402, 180 and
-586 valid salts per 1,000, while their validation losses were 0.6369, 0.630 and 0.6287.
-Validity can swing between checkpoints that the loss cannot tell apart, at least while the
-learning rate is high. `Config.ema` (a running average of the weights, off by default) was
-added to test whether averaging removes this.
+### The connection constraint
+
+The commonest failure is an ion in several pieces. `--connect` adds a sampler rule for it
+(`flow.keep_whole`): when the "no bond" draws of a step leave an ion unable to end up in one
+piece, the draws between the pieces are taken back and made again in a later step, when the
+network is told they are the last possible links. Only on an ion's last step is a bond forced,
+at the pair the network rates most likely. It is off by default, like the charge constraint, so
+that the unconstrained numbers above stay the measure of the network.
+
+`il_vector_ft_3e-4`, 500 draws:
+
+| Sampler | Valid cations | Valid anions | Valid salts | Remaining failures (cation / anion) |
+|---|---|---|---|---|
+| 64 steps | 796 | 716 | 580 | pieces 142 / 114, valence 46 / 154, charge 16 / 16 |
+| 64 steps, `--connect` | 924 | 784 | 734 | valence 62 / 202, charge 14 / 14 |
+| 64 steps, `--connect --constrain` | 936 | 824 | 778 | valence 64 / 176 |
+| 128 steps, `--connect --constrain` | 960 | 828 | 794 | valence 40 / 172 |
+
+With both rules 96% of cations are valid. What is left is valence, almost all of it in
+fluorinated anions.
 
 ## Melting-point scorer
 
@@ -214,9 +364,20 @@ guide to which predictions to trust.
 
 ## How to reproduce
 
+Walk and tree features and the phase-1 learning rate are the defaults now, so the main line is:
+
 ```bash
-python scripts/model/smoke_test.py
-python scripts/model/train/pre_lone_ions.py --name lone_walk --lr 1e-3 --steps 60000 --eval-every 2000 --walk-steps 12
-python scripts/model/evaluate.py --name lone_walk --draws 1000 --steps 256
+python scripts/model/smoke_test.py --device cuda
+python scripts/model/train/pre_lone_ions.py --name lone_walk_tree
+python scripts/model/train/pre_pairs.py --start lone_walk_tree --name pairs_vector --exchange vector
+python scripts/model/train/il_finetune.py --start pairs_vector --name il_vector_ft_3e-4 --no-freeze-backbone --lr 3e-4
+python scripts/model/evaluate.py --name il_vector_ft_3e-4 --draws 1000 --steps 128 --connect --constrain
 python scripts/model/train/predictor.py
 ```
+
+The ablation rows change one flag each: `--walk-steps 0`, `--no-tree-feature`, `--clock-inputs`,
+`--pair-pooling`, `--layers 8 --heads 8` in phase 1; `--exchange none|vector|four|atoms` in
+phase 2; `--lr`, `--freeze-backbone`, `--scratch`, `--seed` in phase 3; `--steps`,
+`--temperature`, `--reveal certain`, `--guidance`, `--order`, `--constrain`, `--connect` in
+`evaluate.py`. Every run writes `data/model/<name>/log.jsonl` and `eval*.json`, which is where
+the numbers in this file come from.
