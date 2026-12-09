@@ -3,10 +3,64 @@
 Written 2026-12-08 for an autonomous agent working overnight. The human starts
 training in the morning. Deadline: Dec 10, 11:59 pm Pacific (CS224W project).
 
-Revised later on 2026-12-08 by the human: the model size (about 10M backbone,
-about 0.5M per-sign heads), when the backbone freezes (only for IL
-fine-tuning) and the pretraining set (most of the PubChem pool). Where these
-differ from `docs/context_dump.md` or the research plan, this file wins.
+**This file is the current plan.** Where it differs from
+`docs/context_dump.md`, the research plan or the defaults in the code, this
+file wins. The next section says how it got here and where the code does not
+match it yet.
+
+## How this plan changed
+
+1. **First brief (Dec 8, early morning).** 4 layers at widths 128/32; the
+   backbone frozen after lone-ion pretraining; a learning rate of 1e-5 on the
+   real ILs; 50–100k PubChem ions per sign; the backbone wrapping the old
+   `model_primitive` layer.
+2. **The build (Dec 8, afternoon and evening).** An agent built the model on
+   the branch `feature/model-initial` from the first brief and the human's
+   note at the bottom of this file. It never saw the revisions in item 3.
+   The branch was merged into `main` that night. What exists and what was
+   measured is in `MORNING_HANDOFF.md` and `docs/model_results.md`.
+3. **Revisions by the human (Dec 8, evening), made before the build's results
+   were read.** A larger model (10 layers at 256/128, adapters 256→64→256);
+   the backbone trains through both pretraining phases and is frozen only for
+   IL fine-tuning; pretraining on most of the PubChem pool; the backbone
+   written from scratch and the old primitive deleted.
+
+The sections "This session", "Data reality check" and "Smoke tests" describe
+the first build, which is done. They are kept as the record.
+
+**Where the code on `main` does not match this plan yet.** Parameter counts
+were measured by constructing the model; the flags have not been run.
+
+| | This plan | Code as built | Flag that runs the plan |
+|---|---|---|---|
+| Backbone | 10 layers, 8 heads, 256/128: 7,127,671 params | default 4 layers, 4 heads, 128/32: 637,815; best run 8 layers, 8 heads, pair pooling: 1,287,847 | phase 1: `--layers 10 --heads 8 --width 256 --pair-width 128` |
+| Heads | adapter width 64: 925,956 params for both signs | adapter width 16: 100,484 | phase 2: `--adapter-width 64` |
+| PubChem pairs (phase 2) | backbone trains | backbone frozen | `--no-freeze-backbone` |
+| Real ILs (phase 3) | backbone frozen, only the heads train | backbone trains at 3e-4 | `--freeze-backbone` |
+| Lone-ion data (phase 1) | most of the pool | all of it already: 1,183,690 ions | none |
+
+**What the build measured that bears on this plan** (all from
+`docs/model_results.md`, on the 4-layer model unless stated):
+
+- **Freezing the backbone on the real ILs scored worse**: held-out loss
+  0.5625 frozen against 0.5467 with the backbone training. This plan keeps the
+  freeze, which is untested at the planned size. Run it both ways before
+  relying on it.
+- **Learning rates.** The first brief's rates were estimates and too low:
+  1e-3 beat 1e-4 in phase 1, and 1e-5 left phase 3 under-trained. Use the
+  code's measured defaults, not the rates in "Training phases" below.
+- **Less IL data than the numbers below.** The production build has 2,603
+  training salts (1,043 cations, 273 anions), 386 held out, and 860 usable
+  melting points. The 6,851 / 6,107 / 744 counts and the 23 atom classes
+  further down are from the pilot build.
+- **Overfitting.** The 1.29M model overfits the 2,603 salts within about
+  3,000 steps of phase 3 when its backbone trains. Expect a 7M backbone to do
+  so sooner (not measured).
+- **Additions that are not in this plan**, on by default in the code: two
+  inputs that tell a pair of atoms how the revealed bonds connect them
+  (709 → 815 valid salts per 1,000 draws). Off by default: three sampler
+  rules for charge, connection and valence.
+- **Not started:** the masked-against-marginal noise comparison.
 
 ## This session
 
