@@ -447,43 +447,84 @@ def keep_whole(
     later step, when the network is told they are the last possible links.
 
     With the valence constraint on (`spare`, as in `keep_valence`) a hidden
-    pair counts only while both its atoms have room for a bond. Then a step
-    can also strand a piece by filling its last free atom, which hiding
-    "no bond" draws again does not undo: such an ion is reported as stuck,
-    for the caller to take the whole step back.
+    pair counts only while both its atoms have room for a bond, and joining
+    k pieces takes k - 1 bonds, so the atoms must have 2 (k - 1) free
+    valences between them. A step can then strand a piece by filling its
+    last free atom, which hiding "no bond" draws again does not undo: such
+    an ion is reported as stuck, for the caller to take the whole step back.
 
     An ion on its last step (`last`, (M,)) has no later step. Its pieces are
     joined one bond at a time, at the pair between two pieces that the
     network gave the highest chance of being bonded (`probabilities`
     (M, N, N, bond classes)), with that pair's likeliest bond order; under
-    the valence constraint with a single bond and only where both atoms
-    have room, and an ion with no such pair is left in pieces.
+    the valence constraint with a single bond, only where both atoms have
+    room, and never two pieces with one free valence each while a third
+    waits. If the bonds drawn in that same step have used the room up, the
+    ion takes the step in the other order: its pieces are joined first,
+    and the step's bonds are then put back, likeliest first, wherever they
+    still fit. An ion that even so has no pair with room between two
+    pieces is left in pieces.
     """
     hidden = probabilities.shape[-1]  # MASK follows the bond classes, so `bonds > 0` is "bonded or undecided"
     width = mask.shape[1]
     real = mask[:, :, None] & mask[:, None, :] & ~torch.eye(width, dtype=torch.bool, device=mask.device)
 
-    def apart(bonds: Tensor) -> tuple[Tensor, Tensor]:
-        """(pairs of atoms that nothing can connect any more, pairs of atoms that both have room for a bond)."""
-        room = real if spare is None else real & (spare(bonds) > 0)[:, :, None] & (spare(bonds) > 0)[:, None, :]
-        return real & ~connected((bonds > 0) & ((bonds < hidden) | room)), room
+    def survey(bonds: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        """(pairs of atoms nothing can connect any more, pairs a bond may join, ions that cannot end whole)."""
+        if spare is None:
+            split = real & ~connected(bonds > 0)
+            return split, real, split.flatten(1).any(1)
+        free = spare(bonds).clamp(min=0) * mask
+        room = real & (free > 0)[:, :, None] & (free > 0)[:, None, :]
+        split = real & ~connected((bonds > 0) & ((bonds < hidden) | room))
+        piece = connected((bonds > 0) & (bonds < hidden)).float()  # atoms that revealed bonds already join
+        count = (mask / piece.sum(-1)).sum(-1)  # number of pieces
+        total = (piece @ free[..., None].float())[..., 0]  # free valences of the piece each atom is in
+        safe = (total[:, :, None] + total[:, None, :] >= 3) | (count < 2.5)[:, None, None]
+        short = free.sum(-1) + 1e-3 < 2 * (count - 1)
+        return split, room & safe, split.flatten(1).any(1) | short
 
-    split, _ = apart(bonds)
+    split, _, _ = survey(bonds)
     bonds = bonds.masked_fill(split & (bonds == 0) & (before == hidden) & ~last[:, None, None], hidden)
-    stuck = apart(bonds)[0].flatten(1).any(1) & ~last
+    stuck = survey(bonds)[2] & ~last
 
     chance = 1 - probabilities[..., 0]
     order = probabilities[..., 1:].argmax(-1) + 1
-    while True:
-        split, room = apart(bonds)
-        open_pairs = split & room & last[:, None, None]
-        rows = open_pairs.flatten(1).any(1).nonzero()[:, 0]
-        if len(rows) == 0:
-            return bonds, stuck
-        pair = chance[rows].masked_fill(~open_pairs[rows], -1.0).flatten(1).argmax(1)
+
+    def join(bonds: Tensor) -> Tensor:
+        """Bond the pieces of every ion on its last step, likeliest pair first, until no pair may join."""
+        while True:
+            split, room, _ = survey(bonds)
+            open_pairs = split & room & last[:, None, None]
+            rows = open_pairs.flatten(1).any(1).nonzero()[:, 0]
+            if len(rows) == 0:
+                return bonds
+            pair = chance[rows].masked_fill(~open_pairs[rows], -1.0).flatten(1).argmax(1)
+            first, second = pair // width, pair % width
+            joined = order[rows, first, second] if spare is None else 1
+            bonds[rows, first, second] = bonds[rows, second, first] = joined
+
+    drawn = ((bonds > 0) & (bonds < hidden) & (before == hidden)).triu()  # this step's bonds, each pair once
+    bonds = join(bonds)
+    left = survey(bonds)[0].flatten(1).any(1) & last
+    if spare is None or not left.any():
+        return bonds, stuck
+    aside = drawn & left[:, None, None]
+    again = join(bonds.masked_fill(aside | aside.transpose(1, 2), 0))
+    waiting = chance.masked_fill(~aside, -1.0).flatten(1)
+    for _ in range(int(aside.flatten(1).sum(1).max())):
+        best, pair = waiting.max(1)
+        rows = (best >= 0).nonzero()[:, 0]
+        pair = pair[rows]
+        waiting[rows, pair] = -1.0
         first, second = pair // width, pair % width
-        joined = order[rows, first, second] if spare is None else 1
-        bonds[rows, first, second] = bonds[rows, second, first] = joined
+        trial = again.clone()
+        trial[rows, first, second] = trial[rows, second, first] = bonds[rows, first, second]
+        room = spare(trial)
+        fits = (room[rows, first] >= 0) & (room[rows, second] >= 0)
+        again[rows[fits]] = trial[rows[fits]]
+    whole = ~survey(again)[0].flatten(1).any(1)
+    return torch.where((left & whole)[:, None, None], again, bonds), stuck
 
 
 @torch.no_grad()
