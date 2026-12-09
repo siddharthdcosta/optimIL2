@@ -1,4 +1,9 @@
-"""Keep experimental sources, systems, and observations linked through structure resolution."""
+"""Resolve every experimental compound to a structure, and keep the pure-IL measurements linked to it.
+
+Mixture datasets contribute their compounds (name, formula, candidate
+structures) and nothing else: a mixture's measurements describe the mixture,
+not the salt, so they are not written to systems or observations.
+"""
 import csv
 import gzip
 import html
@@ -88,14 +93,16 @@ def import_nist(cat, archive, limit):
             raise ValueError(f"Incomplete NIST archive: {archive}")
         coverage = json.loads(meta["coverage"])
         release = ilthermo.release_id(meta["status"])
+        indexes = {}
         for size in (1, 2, 3):
             index = json.loads(db.execute("SELECT body FROM responses WHERE url=?", (ilthermo.search_url(size),)).fetchone()[0])
-            rows = index["res"][:limit] if limit else index["res"]
+            indexes[size] = [dict(zip(index["header"], raw)) for raw in index["res"]]
+        selection = ilthermo.select_sets(indexes, limit, mixtures=meta.get("scope") == "all")  # as the downloader chose
+        for size, rows in selection.items():
             check = coverage[str(size)]
-            if len(rows) != check["fetched"] or len(index["res"]) != check["indexed"]:
+            if len(rows) != check["fetched"] or len(indexes[size]) != check["indexed"]:
                 raise ValueError(f"Incomplete NIST scope {size} in {archive}")
-            for raw in rows:
-                r = dict(zip(index["header"], raw))
+            for r in rows:
                 dataset = r["setid"]
                 url = f"{ilthermo.BASE}/ilset?set={dataset}"
                 data = json.loads(db.execute("SELECT body FROM responses WHERE url=?", (url,)).fetchone()[0])
@@ -105,13 +112,15 @@ def import_nist(cat, archive, limit):
                     key = ("nist", release, comp["idout"])
                     keys.append(key)
                     compound = cat.component(key, comp["name"], comp.get("formula"), pure=size == 1)
+                if size > 1:
+                    continue  # a mixture dataset is read for its compounds only
                 cat.system("nist", release, dataset, keys, data)
                 labels = [h[0] for h in data["dhead"]]
                 melt_col = labels.index(MELTING + ", K") if MELTING + ", K" in labels else None
                 for i, cells in enumerate(values, 1):
                     # Columns (including units and phases) are stored once on the parent system.
                     cat.observation("nist", release, dataset, i, r["prp"], cells, None, None)
-                    if size == 1 and melt_col is not None:
+                    if melt_col is not None:
                         add_melting(compound, cells[melt_col][0])
         return release, coverage
 
@@ -133,6 +142,7 @@ def import_cemp(cat, folder):
         if r["Property_Name"] == MELTING and unit == "K":
             add_melting(compound, value)
 
+    # The mixture export is read for the compounds it identifies, not for its measurements.
     source = "cemp_mixture"
     with ZipFile(folder / cemp.MIXTURES) as archive:
         for r in csv_rows(archive, "dataset_component.csv"):
@@ -142,18 +152,6 @@ def import_cemp(cat, folder):
             key = (source, release, r["graph_id"])
             if key in cat.compounds and r["review_status"] in {"accepted_best", "verified"}:
                 cat.component(key, r["name"], r["formula_text"], smiles=r["selected_smiles"])
-        mixture_sets = {}
-        for r in csv_rows(archive, "set_manifest.csv"):
-            keys = [(source, release, gid) for gid in json.loads(r["component_graph_ids_json"])]
-            if len(keys) != int(r["ncmp"]) or any(k not in cat.compounds for k in keys):
-                raise ValueError(f"Invalid CEMP system {r['set_id']}")
-            cat.system(source, release, r["set_id"], keys, r)
-            mixture_sets[r["set_id"]] = (r["system_id"], r["ncmp"])
-        for r in csv_rows(archive, "property_observation.csv"):
-            if mixture_sets[r["set_id"]] != (r["system_id"], r["ncmp"]):
-                raise ValueError(f"Unlinked CEMP observation {r['observation_id']}")
-            cat.observation(source, release, r["set_id"], r["observation_id"], r["property_name"],
-                            r["property_value_text"], r["property_unit"], r)
 
 
 def write_structures(stage, compounds, cutoff, override_path):
