@@ -57,7 +57,7 @@ drawn sizes and reveals a few labels per step.
 |---|---|
 | `config.py` | the one `Config` every part reads, and checkpoints under `data/model/<name>/` |
 | `data.py` | ions as padded blocks, salts as pairs of rows, batching, the size prior, decoding |
-| `flow.py` | masking, the loss, the sampler (guidance, charge constraint), `generate` |
+| `flow.py` | masking, the loss, the sampler (guidance; optional charge, connection and valence rules), `generate` |
 | `modules/backbone.py` | the shared graph transformer; block-diagonal attention, no positional input |
 | `modules/ion_heads.py` | per-sign adapters and the gated exchange between the two ions (`none`, `vector`, `four`, `atoms`) |
 | `modules/property_predictor.py` | the melting-point scorer, a separate model |
@@ -74,11 +74,15 @@ python scripts/model/train/il_finetune.py --start pre_pairs   # 3. the real ioni
 python scripts/model/train/predictor.py                       # 4. melting-point scorer, independent of 1-3
 python scripts/model/evaluate.py --name il_finetune           # losses, partner information, generation counts
 python scripts/model/sample.py --name il_finetune --count 100 # salts as SMILES, optionally for a given ion
+python scripts/model/sample.py --name il_finetune --count 100 --constrain --connect --valence  # with the sampler rules
 ```
 
 Every training script takes the `Config` fields as flags (`--exchange atoms`,
-`--no-freeze-backbone`, `--layers 8`); a flag that is not given keeps the value
-of the phase or of the checkpoint being continued. Measured results are in
+`--freeze-backbone`, `--layers 8`); a flag that is not given keeps the value
+of the phase or of the checkpoint being continued. The sampler rules
+(`--constrain`, `--connect`, `--valence`) are off by default: they raise valid
+salts from about 600-700 to about 970 per 1,000 draws, and the numbers
+without them are the measure of the network itself. Measured results are in
 `docs/model_results.md`.
 
 ### Evaluation
