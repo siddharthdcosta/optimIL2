@@ -168,6 +168,9 @@ def write_pairs(path: Path, pairs: set[tuple[str, str]]) -> None:
         writer.writerows(sorted(pairs))
 
 
+SCHEMA = 3  # raise when the stored ion SMILES change, so that a cached inventory is rebuilt
+
+
 def build_inventory(source: Path = CID_SMILES, out: Path = INVENTORY, processes: int | None = None) -> Path:
     """Scan PubChem and write cations.csv.gz, anions.csv.gz, pairs.csv.gz and summary.json."""
     if not source.exists():
@@ -176,7 +179,7 @@ def build_inventory(source: Path = CID_SMILES, out: Path = INVENTORY, processes:
     expected = ["cations.csv.gz", "anions.csv.gz", "pairs.csv.gz", "summary.json"]
     if all((out / name).is_file() for name in expected):
         previous = json.loads((out / "summary.json").read_text())
-        if previous.get("source_sha256") == fingerprint and previous.get("schema") == 2:
+        if previous.get("source_sha256") == fingerprint and previous.get("schema") == SCHEMA:
             return out
     with published_directory(out) as stage:
         write_inventory(source, stage, processes, fingerprint)
@@ -242,7 +245,7 @@ def write_inventory(source, out, processes, fingerprint):
     summary = {
         "source": display(source),
         "source_sha256": fingerprint,
-        "schema": 2,
+        "schema": SCHEMA,
         "pubchem_compounds": counts["compounds"],
         "scan": dict(counts),
         "distinct_cations": len(canonical_cations),

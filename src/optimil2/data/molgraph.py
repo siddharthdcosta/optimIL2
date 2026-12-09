@@ -253,6 +253,8 @@ def read_mol(smiles: str) -> Chem.Mol | None:
     except Chem.MolSanitizeException:
         return None  # RemoveHs sanitizes again and can reject a molecule that parsed
     Chem.RemoveStereochemistry(mol)
+    for bond in mol.GetBonds():  # RDKit leaves the / and \ marks on aromatic bonds and would write them out again
+        bond.SetBondDir(Chem.BondDir.NONE)
     return mol
 
 
