@@ -34,6 +34,12 @@ Decisions:
   novelty are still measured on the valid samples.
 - With no valid sample, uniqueness and novelty are undefined and reported as
   None, not as 0.
+- `score_salts` is the scorer for a model that generates the two ions as two
+  graphs (optimil2.model). It counts per 1,000 draws and splits what is new
+  by how it is new: a salt can be new because two known ions were never
+  paired, or because one or both ions are new. These are different claims
+  and the first is much the easier, so one "novelty" share would hide what
+  the model did.
 """
 
 from collections.abc import Iterable
@@ -105,3 +111,75 @@ def evaluate(samples: Iterable[str | None], train: Iterable[str]) -> Metrics:
         novelty=len(distinct - known) / len(distinct) if distinct else None,
         ion_pair=ion_pairs / len(samples),
     )
+
+
+Read = tuple[str | None, str]  # one generated ion: (canonical SMILES, "ok"), or (None, why it is not a valid ion)
+
+
+def score_salts(
+    samples: list[tuple[Read, Read]], train: Iterable[tuple[str, str]], seen_ions: set[str] | None = None
+) -> dict:
+    """Count what a two-ion model generated, per 1,000 draws.
+
+    `samples` holds one (cation, anion) per draw, each ion as the model's
+    data.read_out returns it. `train` holds the (cation, anion) SMILES of
+    the salts the model was trained on, and `seen_ions` any further ions it
+    saw in pretraining. Every count below is scaled to 1,000 draws, so
+    models sampled a different number of times compare directly, and counts
+    of distinct things are not turned into shares of a shrinking base.
+
+        valid_cations, valid_anions   draws whose ion of that sign is a valid ion
+        valid_salts                   draws in which both are
+        failures                      per sign, the invalid draws by reason
+        distinct_salts                different valid salts
+        known_salts                   distinct valid salts that are training salts
+        new_pairings                  distinct valid salts of two training ions never paired in training
+        one_new_ion, two_new_ions     distinct valid salts with one or two ions that no training salt has
+        new_cations, new_anions       distinct valid ions that no training salt has ...
+        ..._in_pretraining            ... and how many of those are in `seen_ions`: copied, not invented
+    """
+    if not samples:
+        raise ValueError("no samples to score")
+    train = set(train)
+    cations, anions = {cation for cation, _ in train}, {anion for _, anion in train}
+    seen_ions = seen_ions or set()
+    per_thousand = 1000 / len(samples)
+    failures: dict[str, dict[str, int]] = {"cation": {}, "anion": {}}
+    valid = {"cation": 0, "anion": 0}
+    salts: set[tuple[str, str]] = set()
+    valid_salts = 0
+    made: dict[str, set[str]] = {"cation": set(), "anion": set()}
+    for sample in samples:
+        for name, (smiles, reason) in zip(("cation", "anion"), sample):
+            if smiles is None:
+                failures[name][reason] = failures[name].get(reason, 0) + 1
+            else:
+                valid[name] += 1
+                made[name].add(smiles)
+        (cation, _), (anion, _) = sample
+        if cation is not None and anion is not None:
+            valid_salts += 1
+            salts.add((cation, anion))
+    new = [(cation not in cations) + (anion not in anions) for cation, anion in salts]
+    known = sum(1 for salt in salts if salt in train)
+    new_cations, new_anions = made["cation"] - cations, made["anion"] - anions
+    counts = {
+        "valid_cations": valid["cation"],
+        "valid_anions": valid["anion"],
+        "valid_salts": valid_salts,
+        "distinct_salts": len(salts),
+        "known_salts": known,
+        "new_pairings": new.count(0) - known,
+        "one_new_ion": new.count(1),
+        "two_new_ions": new.count(2),
+        "new_cations": len(new_cations),
+        "new_cations_in_pretraining": len(new_cations & seen_ions),
+        "new_anions": len(new_anions),
+        "new_anions_in_pretraining": len(new_anions & seen_ions),
+    }
+    out: dict = {"draws": len(samples), **{name: round(value * per_thousand, 1) for name, value in counts.items()}}
+    out["failures"] = {
+        name: {reason: round(count * per_thousand, 1) for reason, count in sorted(reasons.items())}
+        for name, reasons in failures.items()
+    }
+    return out

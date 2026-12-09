@@ -46,90 +46,52 @@ For a durable research snapshot, copy the selected release, source manifests, pr
 
 ## Models
 
-`src/optimil2/model_primitive/` holds two first, crude generative models.
-Neither is trained yet and there is no training loop.
+`src/optimil2/model/` holds the generator: a masked discrete flow over the two
+ions of a salt. A salt is a cation graph and an anion graph with no bonds
+between them. Training hides atom and bond labels behind a MASK symbol, each
+ion at its own noise level, and a small graph transformer predicts the hidden
+labels from the visible ones. Sampling starts from two fully hidden ions of
+drawn sizes and reveals a few labels per step.
 
-- **Graph model.** Discrete diffusion on the IL graphs, in the style of
-  DiGress. Noise replaces atom and bond classes at random, a small graph
-  transformer predicts the clean classes, and sampling walks back from pure
-  noise.
-- **String model.** The controlled baseline for it: the same diffusion on the
-  characters of the SMILES. A small bidirectional transformer predicts the
-  clean character of every position at once; nothing is generated left to
-  right.
+| File | What it holds |
+|---|---|
+| `config.py` | the one `Config` every part reads, and checkpoints under `data/model/<name>/` |
+| `data.py` | ions as padded blocks, salts as pairs of rows, batching, the size prior, decoding |
+| `flow.py` | masking, the loss, the sampler (guidance; optional charge, connection and valence rules), `generate` |
+| `modules/backbone.py` | the shared graph transformer; block-diagonal attention, no positional input |
+| `modules/ion_heads.py` | per-sign adapters and the gated exchange between the two ions (`none`, `vector`, `four`, `atoms`) |
+| `modules/property_predictor.py` | the melting-point scorer, a separate model |
+| `train/` | the shared training loop and one module per phase |
 
-The two share everything except the representation and the denoiser. Both use
-the one noise process in `noise.py`: classes are redrawn from their training
-frequencies (marginal transitions), on a cosine schedule with 500 steps, and
-sampling uses the same posterior. Both train on cross-entropy against the
-clean classes, on the same ILs with the same split, and both are scored by
-`optimil2.evaluation`. The dimensions below describe the historical baseline. Builders derive current class counts from the catalogue.
-
-| | Graph model | String model |
-|---|---|---|
-| One IL is | 56 atom slots and their 1,540 pairs | 128 character positions |
-| Classes | 23 atom classes, 4 bond classes | 31 character classes |
-| Padding, diffused like any other class | the empty atom slot | the padding character |
-| Denoiser | dense graph transformer, 1.32M parameters, blind to atom order | bidirectional transformer, 1.27M parameters, learned position embeddings |
-| Loss | atoms + 5 × bonds | characters |
-| Code | `diffusion.py`, `denoiser.py`, `checks.py` | `string_diffusion.py`, `string_denoiser.py`, `string_checks.py` |
-
-The design choices are recorded at the top of each of those files.
+The design choices are recorded at the top of each file. Scripts mirror the
+package: `scripts/model/train/<phase>.py` runs `optimil2.model.train.<phase>`.
 
 ```bash
-python scripts/model/smoke_test.py          # graph model, about 40 seconds
-python scripts/model/smoke_test_string.py   # string model, about 25 seconds
+python scripts/model/smoke_test.py                            # the nine checks of MODEL.plan.md, CPU
+python scripts/model/train/pre_lone_ions.py                   # 1. backbone on single PubChem ions
+python scripts/model/train/pre_pairs.py --start pre_lone_ions # 2. ion heads on PubChem salts, backbone frozen
+python scripts/model/train/il_finetune.py --start pre_pairs   # 3. the real ionic liquids
+python scripts/model/train/predictor.py                       # 4. melting-point scorer, independent of 1-3
+python scripts/model/evaluate.py --name il_finetune           # losses, partner information, generation counts
+python scripts/model/sample.py --name il_finetune --count 100 # salts as SMILES, optionally for a given ion
+python scripts/model/sample.py --name il_finetune --count 100 --constrain --connect --valence  # with the sampler rules
 ```
 
-Each builds its model with random weights and runs forward passes on real ILs,
-one backward pass and full sampling, on CPU and on MPS if available. The
-string test needs both `data/build/IL/` folders: it also checks that they
-hold the same ILs row for row. Samples from the untrained models are not valid
-molecules; that is expected.
-
-```python
-from optimil2.model_primitive.diffusion import build_model
-from optimil2.model_primitive.string_diffusion import build_string_model
-
-graph_model = build_model()            # random weights, sized from data/build/IL/graphs/
-parts = graph_model.loss(x0, e0)       # x0: (B, 56) atom classes, e0: (B, 56, 56) bond classes
-x, e = graph_model.sample(8)           # 8 generated graphs
-
-string_model = build_string_model()    # random weights, sized from data/build/IL/strings/
-parts = string_model.loss(tokens0)     # tokens0: (B, 128) character classes
-tokens = string_model.sample(8)        # 8 generated strings
-```
+Every training script takes the `Config` fields as flags (`--exchange atoms`,
+`--freeze-backbone`, `--layers 8`); a flag that is not given keeps the value
+of the phase or of the checkpoint being continued. The sampler rules
+(`--constrain`, `--connect`, `--valence`) are off by default: they raise valid
+salts from about 600-700 to about 970 per 1,000 draws, and the numbers
+without them are the measure of the network itself. Measured results are in
+`docs/model_results.md`.
 
 ### Evaluation
 
-`optimil2.evaluation.evaluate` scores samples given as SMILES, so both models
-go through the same code:
-
-```python
-from optimil2.data import molgraph, molstring
-from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.build.il_molecules import split_smiles
-from optimil2.data.build.il_strings import IL_STRINGS_DIR
-from optimil2.evaluation import evaluate
-
-train_smiles = split_smiles(IL_GRAPHS_DIR, "train")   # IL_STRINGS_DIR gives the same list
-graph_vocab = molgraph.Vocab.load(IL_GRAPHS_DIR / "vocab.json")
-string_vocab = molstring.CharVocab.load(IL_STRINGS_DIR / "vocab.json")
-
-from_graphs = [molgraph.to_smiles(x[i], e[i], graph_vocab) for i in range(len(x))]
-from_strings = [molstring.decode(row, string_vocab) for row in tokens]
-print(evaluate(from_graphs, train_smiles))    # valid ..%, unique ..%, novel ..%, ion pairs ..%
-print(evaluate(from_strings, train_smiles))
-```
-
-| Metric | Meaning |
-|---|---|
-| `validity` | Share of samples that RDKit parses and that have net charge 0 |
-| `uniqueness` | Share of the valid samples that are distinct |
-| `novelty` | Share of the distinct valid samples that are not in the training set |
-| `ion_pair` | Share of samples that are one +1 ion and one -1 ion without radicals, which is what the training data calls an IL |
-
-Validity alone is lenient: a neutral molecule with no ions passes. `ion_pair`
-is the number that says whether a model makes ionic liquids.
+`optimil2.evaluation.score_salts` counts what a two-ion model generated, per
+1,000 draws: valid cations, valid anions and valid salts, the invalid draws by
+reason (`valence`, `pieces`, `charge`, `radical`), and the distinct valid salts
+split by how they are new (a new pairing of two training ions, one new ion, two
+new ions). `optimil2.evaluation.evaluate` scores any list of salt SMILES by
+validity, uniqueness, novelty and the share that are one +1 and one -1 ion.
 
 See `docs/data.md` for a survey of all data sources.
