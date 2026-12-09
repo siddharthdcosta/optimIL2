@@ -120,8 +120,11 @@ cations and anions per pass.
 
 ### Backbone variants (full data, 60,000 steps each)
 
-Runs with the same seed and data, differing in one setting each. Each has about 0.65 million
-parameters (8 layers: 1.3 million) and took 85-100 minutes with six sharing the GPU.
+Runs with the same seed and data. The first seven differ from `lone_base` in one setting each;
+the last three combine the settings that helped. Each has about 0.65 million parameters (8
+layers: 1.2-1.3 million) and took 82-105 minutes with three to six sharing the GPU. The
+"Setting" column is relative to `lone_base`, which is the model without walk and tree
+features (`--walk-steps 0 --no-tree-feature` now that both are on by default).
 
 Validation loss is on held-out PubChem ions. "IL ions" is the same loss on the ions of the
 real training ILs, which this phase never trains on. The generation columns are per 1,000
@@ -133,9 +136,12 @@ draws with sizes drawn from the training ILs; a salt is valid when both of its i
 | `lone_clock` | `--clock-inputs` | 0.6199 | 0.7044 | 0.133 / 0.079 | 656 | 715 |
 | `lone_walk` | `--walk-steps 12` | 0.6186 | 0.7044 | 0.121 / 0.062 | 697 | 779 |
 | `lone_tree` | `--tree-feature` | 0.6198 | 0.7056 | 0.123 / 0.065 | 701 | 815 |
-| `lone_walk_tree` | both | **0.6181** | 0.7084 | **0.119 / 0.056** | **736** | **815** |
+| `lone_walk_tree` | both (the default now) | 0.6181 | 0.7084 | 0.119 / 0.056 | 736 | 815 |
 | `lone_8x8` | `--layers 8 --heads 8` | 0.6150 | 0.7021 | 0.121 / 0.076 | 675 | 754 |
 | `lone_walk_pool` | walk + `--pair-pooling` | 0.6178 | 0.7027 | 0.122 / 0.059 | 725 | 808 |
+| `lone_wt_pool` | walk + tree + pair pooling | 0.6176 | 0.7049 | 0.114 / 0.057 | 745 | 836 |
+| `lone_wt_8x8` | walk + tree, 8 layers, 8 heads | 0.6144 | 0.7013 | 0.109 / **0.051** | 746 | 861 |
+| `lone_wt_pool_8x8` | walk + tree + pair pooling, 8 layers, 8 heads | **0.6138** | **0.7006** | **0.104** / 0.053 | **771** | **863** |
 
 "Bond error" is the cross-entropy in nats per hidden bond label of the held-out IL cations
 when that share of all labels is revealed.
@@ -151,6 +157,9 @@ Why the invalid ions were invalid, per 1,000 draws at 256 steps:
 | `lone_walk_tree` | 53 | 41 | 2 | 42 | 34 | 23 |
 | `lone_8x8` | 115 | 25 | 6 | 82 | 18 | 16 |
 | `lone_walk_pool` | 58 | 23 | 6 | 50 | 29 | 35 |
+| `lone_wt_pool` | 37 | 28 | 5 | 46 | 24 | 28 |
+| `lone_wt_8x8` | 31 | 30 | 4 | 35 | 29 | 16 |
+| `lone_wt_pool_8x8` | 44 | 20 | 3 | 32 | 14 | 27 |
 
 What this says:
 
@@ -164,18 +173,24 @@ What this says:
   quarter (0.082 to 0.062).
 - **Tree feature: +55 at 64 steps, +106 at 256.** It removes two thirds of the ions that came
   out in pieces (142 to 51 per 1,000 cations), which is what it was designed for.
-- **Both together: +90 at 64 steps, +106 at 256**, and the lowest late bond error. This is the
-  backbone the later phases start from.
+- **Both together: +90 at 64 steps, +106 at 256.** Both are on by default since, and this is
+  the backbone the first round of later phases starts from.
 - **Twice the depth and heads (no extra inputs): +29 at 64 steps, +45 at 256**, for twice the
   parameters and 60% more time. It has the lowest loss of all (0.6150) and still leaves 115
   cations per 1,000 in pieces: capacity does not replace the missing input.
 - **Pair pooling on top of walk features: +28 and +29**, about what the tree feature adds to
   walk features. It halves the cations in pieces (88 to 58) by a different route.
 - More sampler steps help every variant: mostly by removing valence failures.
-- Three combinations are training now: walk + tree with 8 layers, with pair pooling, and with
-  both (`lone_wt_8x8`, `lone_wt_pool`, `lone_wt_pool_8x8`).
+- **Depth pays once the inputs are there.** On top of walk + tree, 8 layers and 8 heads add
+  +10 at 64 steps (noise) and +46 at 256, and cut the late bond error again (0.119 / 0.056 to
+  0.109 / 0.051). Cations in pieces fall from 53 to 31 per 1,000; depth alone had left 115.
+- **Pair pooling on top of walk + tree: +9 and +21**, at the edge of the noise.
+- **Everything together (`lone_wt_pool_8x8`, 1.29 million parameters) is the best backbone**:
+  771 and 863 valid salts, +35 and +48 over `lone_walk_tree`, with the lowest loss on PubChem
+  ions (0.6138) and on IL ions (0.7006). The later phases were run again on it (Phase 3).
 
-The remaining failures at 256 steps are about 5% of ions in pieces and 4% over valence.
+For the best backbone the remaining failures at 256 steps are about 4% of ions in pieces and
+2% over valence.
 
 At a quarter of the training (step 14,000) the default gave 522 valid salts at 64 steps and
 walk features 610; at the end they give 646 and 697. Validity was still rising with training.
@@ -207,6 +222,15 @@ Before training the loss was 0.602-0.605 for all four. Letting the ions see each
 0.011 on PubChem salts, nearly all of it on the anion side: knowing the cation helps predict the
 anion, not the reverse. One vector carries all of it; four vectors or atom-level attention add
 nothing.
+
+The same phase on the best backbone, `lone_wt_pool_8x8` (134,000 parameters train):
+
+| Exchange | Val loss | Cation loss | Anion loss |
+|---|---|---|---|
+| `none` | 0.5697 | 0.4975 | 0.6419 |
+| `vector` | **0.5560** | 0.4958 | **0.6161** |
+
+A better backbone makes the exchange worth more, not less: 0.014 against 0.011.
 
 ## Phase 3: the real ionic liquids
 
@@ -257,14 +281,75 @@ And with the brief's recipe (frozen, 1e-5): `none` 0.5808, `vector` 0.5845, `fou
   anion on salts whose cations the model never saw, three to four standard errors from zero,
   and exactly zero for `none` as it must be.
 - **It moves the validation loss by 0.003** (0.5495 to 0.5467), all of it on the anion. That is
-  small. Two more seeds of `none` and `vector` are training to say whether it is more than
-  noise.
+  small; three seeds (next table) say it is real.
 - **Wider is not better.** One vector does as well as four; atom-level attention does worse,
   in loss and in partner worth. Real ILs pair a few common anions with many cations, so there
   is not much to say about a partner beyond a summary.
 - Valid salts per 1,000 differ by up to 57 between widths with a noise of about 20 each;
-  `none` being highest may be real (the exchange is one more thing that can be wrong early in
-  sampling) and is checked by the seeds.
+  `none` being highest is real (next table).
+
+### Three seeds of `none` and `vector`
+
+Same recipe, `--seed 0|1|2`. The training log scores 2 fixed maskings of every held-out salt
+and `evaluate.py` scores 4, so the two loss columns are not comparable with each other, only
+down a column.
+
+| Exchange | Seed | Val loss, best logged | Val loss, 4 maskings | Cation / anion loss, 4 maskings | Partner worth | Valid cations | Valid anions | Valid salts |
+|---|---|---|---|---|---|---|---|---|
+| `none` | 0 | 0.5495 | 0.5614 | 0.5028 / 0.6199 | 0 / 0 | 830 | 775 | 640 |
+| `none` | 1 | 0.5491 | 0.5620 | 0.5024 / 0.6216 | 0 / 0 | 821 | 793 | 653 |
+| `none` | 2 | 0.5486 | 0.5603 | 0.5026 / 0.6180 | 0 / 0 | 808 | 767 | 624 |
+| `vector` | 0 | 0.5467 | 0.5575 | 0.5030 / 0.6120 | 0.34 ± 0.13 / 0.53 ± 0.15 | 802 | 724 | 583 |
+| `vector` | 1 | 0.5467 | 0.5580 | 0.5050 / 0.6109 | 0.27 ± 0.11 / 0.53 ± 0.14 | 792 | 733 | 576 |
+| `vector` | 2 | 0.5486 | 0.5593 | 0.5054 / 0.6132 | 0.34 ± 0.14 / 0.62 ± 0.16 | 793 | 731 | 586 |
+| mean `none` | | 0.5491 | 0.5612 | 0.5026 / 0.6198 | | 820 | 778 | 639 |
+| mean `vector` | | 0.5473 | 0.5583 | 0.5045 / 0.6120 | | 796 | 729 | 582 |
+
+- **The loss gain is real and small.** With 4 maskings every `vector` seed (0.5575-0.5593) is
+  below every `none` seed (0.5603-0.5620); the mean gap is 0.003. It is an anion gain of
+  0.008 less a cation loss of 0.002.
+- **The partner worth repeats**: 0.27-0.34 nats per cation and 0.53-0.62 per anion in all
+  three seeds.
+- **The exchange costs validity when the sampler has no rules**: 582 valid salts per 1,000
+  against 639, in every seed (576-586 against 624-653). Most of it is anions (729 against
+  778), and there it is valence: 121-148 anions over valence per 1,000 with `vector`, 86-108
+  with `none`. With the sampler rules on the gap closes (Sampler settings).
+
+### A running average of the weights (EMA) changes nothing here
+
+`--ema 0.999`, otherwise the same recipe and seed 0:
+
+| Run | Val loss, best logged | Val loss, 4 maskings | Valid salts |
+|---|---|---|---|
+| `il_vector_ft_3e-4` | 0.5467 | 0.5575 | 583 |
+| `il_vector_ft_3e-4_ema` | 0.5457 | 0.5570 | 586 |
+| `il_none_ft_3e-4` | 0.5495 | 0.5614 | 640 |
+| `il_none_ft_3e-4_ema` | 0.5491 | 0.5612 | 648 |
+
+The averaged weights are ahead early (0.5573 against 0.5660 at step 1,000 for `vector`) and
+level at the end, where the cosine schedule has taken the learning rate to zero anyway. The
+swings in validity between checkpoints seen in phase 1 were at a high learning rate; they are
+not a problem for a finished run. EMA stays off by default.
+
+### The same chain on the best backbone
+
+Phases 2 and 3 again from `lone_wt_pool_8x8` (8 layers, 8 heads, pair pooling; 1.42 million
+parameters with the heads), same recipe:
+
+| Run | Val loss, best logged | Val loss, 4 maskings | Bond error at 0.9 / 0.97 revealed | Partner worth | Valid cations | Valid anions | Valid salts |
+|---|---|---|---|---|---|---|---|
+| `il_none_ft_3e-4` (4 layers) | 0.5495 | 0.5614 | 0.079 / 0.025 | 0 / 0 | 830 | 775 | 640 |
+| `il_none_big` | 0.5394 | 0.5526 | 0.072 / 0.019 | 0 / 0 | 859 | 842 | **726** |
+| `il_vector_ft_3e-4` (4 layers) | 0.5467 | 0.5575 | 0.081 / 0.031 | 0.34 ± 0.13 / 0.53 ± 0.15 | 802 | 724 | 583 |
+| `il_vector_big` | **0.5372** | **0.5491** | 0.070 / 0.026 | 0.31 ± 0.11 / 0.45 ± 0.09 | 843 | 805 | 682 |
+
+- **The better backbone carries through**: 0.009 lower loss on held-out ILs and 86-99 more
+  valid salts per 1,000, without rules in the sampler.
+- The picture between `none` and `vector` is the same as on the small backbone: `vector` has
+  the lower loss (by 0.0035) and the lower validity (by 44).
+- **The larger model overfits the 2,603 training salts sooner**: its best validation loss is
+  at step 2,750-3,000 of 6,000 and the last is 0.001-0.005 worse (the best checkpoint is the
+  one saved). Shorter and gentler schedules are in the next table.
 
 ### What the best IL model generates
 
