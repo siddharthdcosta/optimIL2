@@ -53,13 +53,12 @@ the IL classes at the same indices in both.
 Checks 2-8 above ran on the GPU with the full data (2026-12-08 21:13 UTC). Check 1 ran on the
 GPU with the two-dataset NIST preview, before the full download had finished.
 
-**Final code, full data, CPU (2026-12-09 02:27 UTC): all nine pass in 4 minutes.** Check 1 at
+**Final code, full data, CPU (2026-12-09 04:20 UTC): all nine pass in 4 minutes.** Check 1 at
 its default 1,200 steps: loss 2.04 -> 0.39-0.40 (`vector`, `four`, `atoms`) and 0.50 (`none`); a
 shuffled partner costs 5.5-6.1 nats per ion and exactly 0 with `none`. Check 9 also runs the
 three sampler rules and requires what each one promises: no charge failure under the charge
 rule, no ion in pieces under the connection rule, no atom over its valence under the valence
-rule alone or with the other two. The sampler part was run again on the GPU after the last
-change to the connection rule (03:00 UTC) and passes.
+rule alone or with the other two.
 
 ## What the model can memorise, and what it cannot
 
