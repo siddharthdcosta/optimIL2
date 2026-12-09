@@ -399,6 +399,8 @@ def check_sampler(context: dict) -> dict:
         "charge constraint": {"constrain": True},
         "connection constraint": {"connect": True},
         "both constraints, cation first": {"constrain": True, "connect": True, "order": "cation_first"},
+        "valence constraint": {"valence": True},
+        "all three constraints": {"constrain": True, "connect": True, "valence": True},
         "cation first": {"order": "cation_first"},
         "anion first": {"order": "anion_first"},
         "most certain first": {"reveal": "certain"},
@@ -409,6 +411,10 @@ def check_sampler(context: dict) -> dict:
     for name in ("connection constraint", "both constraints, cation first"):
         pieces = [out[name]["failures"][sign].get("pieces", 0) for sign in ("cation", "anion")]
         assert not any(pieces), f"{name}: ions in pieces under the connection constraint: {pieces}"
+    for name in ("valence constraint", "all three constraints"):  # with all three an ion can still end in pieces
+        over = [out[name]["failures"][sign].get("valence", 0) for sign in ("cation", "anion")]
+        assert not any(over), f"{name}: atoms over their valence under the valence constraint: {over}"
+    assert not out["all three constraints"]["failures"]["cation"].get("charge"), "charge failure under all three"
 
     # One ion given, the other generated: the given ion must come back untouched.
     batch = salts.batch(torch.arange(len(salts), device=device))
