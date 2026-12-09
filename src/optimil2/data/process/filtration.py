@@ -59,13 +59,14 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from rdkit import Chem, DataStructs, RDLogger
-from rdkit.Chem import rdFingerprintGenerator, rdMolDescriptors
+from rdkit import Chem, RDLogger
+from rdkit.Chem import rdMolDescriptors
 
 from optimil2.data.build.il_molecules import COLLECTED_ILS, MoleculeConfig, load_molecules
 from optimil2.data.ions import OTHER, PROTONATED, anion_class, cation_class
 from optimil2.data.process.pubchem import INVENTORY
 from optimil2.data.molgraph import skeleton_key
+from optimil2.data.similarity import fingerprints, nearest
 from optimil2.data.raw.download import sha256_of
 from optimil2.data.publish import published_directory
 from optimil2.paths import PROCESS_PUBCHEM, display
@@ -73,7 +74,6 @@ from optimil2.paths import PROCESS_PUBCHEM, display
 PUBCHEM_IONS_DIR = PROCESS_PUBCHEM
 
 PROTONATED_MAX_HEAVY = 20  # see the module docstring: a share match, not a coverage cap
-FINGERPRINT = dict(radius=2, fpSize=2048)  # Morgan, as in every similarity figure in docs/
 SIMILARITY_CHUNK = 2_000
 
 
@@ -177,27 +177,10 @@ def covering_size(ions: list[IonRow], share: float) -> int:
 
 # ---------- the similarity gate of level 3 ----------
 
-_generator = None
-
-
-def _fingerprint(smiles: str):
-    global _generator
-    if _generator is None:
-        RDLogger.DisableLog("rdApp.*")
-        _generator = rdFingerprintGenerator.GetMorganGenerator(**FINGERPRINT)
-    mol = Chem.MolFromSmiles(smiles)
-    return None if mol is None else _generator.GetFingerprint(mol)
-
-
 def _nearest(task: tuple[list[str], list[str]]) -> list[float]:
-    """Highest Tanimoto similarity of each SMILES to any reference."""
+    """Highest similarity of each SMILES to any reference; 0 for a SMILES RDKit cannot read, which the gate then drops."""
     smiles_list, references = task
-    reference_fps = [fp for fp in (_fingerprint(s) for s in references) if fp is not None]
-    out = []
-    for smiles in smiles_list:
-        fp = _fingerprint(smiles)
-        out.append(max(DataStructs.BulkTanimotoSimilarity(fp, reference_fps)) if fp is not None else 0.0)
-    return out
+    return [0.0 if value is None else value for value in nearest(smiles_list, fingerprints(references))]
 
 
 def nearest_similarity(ions: list[IonRow], known: list[str], processes: int) -> list[float]:
