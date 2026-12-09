@@ -375,3 +375,39 @@ def partner_information(model: IonPairFlow, salts: Salts, levels: int = 8, batch
         }
     model.train(was_training)
     return out
+
+
+@torch.no_grad()
+def partner_recovery(model: IonPairFlow, salts: Salts, repeats: int = 8, batch_size: int = 512, **sampler) -> dict:
+    """How often the sampler returns the true partner of an ion it is given, for each sign.
+
+    One ion of each salt is kept as it is and the other is generated
+    `repeats` times, at the size of the true partner. Reported for
+    "cation_given" and "anion_given": the share of draws that are exactly
+    the true partner, the share that are valid ions, and the number of
+    draws. `sampler` goes to `flow.sample`. With the `none` exchange the
+    kept ion cannot matter, so that model's share is what the partner's
+    size and its frequency in the training data give on their own.
+    """
+    was_training = model.training
+    model.eval()
+    vocab = model.config.vocab()
+    device = salts.cation.device
+    out: dict = {}
+    for name, sign in (("cation_given", 1), ("anion_given", -1)):
+        exact = valid = total = 0
+        for rows in torch.arange(len(salts), device=device).split(batch_size):
+            batch = salts.batch(rows)
+            given = batch.sign == sign
+            wanted = (~given).nonzero()[:, 0].tolist()
+            truth = read_out(batch.atoms, batch.bonds, batch.sign, vocab)
+            for repeat in range(repeats):
+                generator = torch.Generator(device=device).manual_seed(repeat)
+                atoms, bonds = sample(model, batch, fixed=given, generator=generator, **sampler)
+                made = read_out(atoms, bonds, batch.sign, vocab)
+                total += len(wanted)
+                valid += sum(made[row][1] == "ok" for row in wanted)
+                exact += sum(made[row][0] == truth[row][0] for row in wanted)
+        out[name] = {"true_partner": exact / total, "valid": valid / total, "draws": total}
+    model.train(was_training)
+    return out
