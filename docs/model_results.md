@@ -4,20 +4,20 @@ Results of the model in `src/optimil2/model/`, written as they arrive. Every num
 **measured** on this machine (one RTX PRO 4500, 32 GB) unless a line says otherwise. Counts of
 generated molecules are per 1,000 draws. One draw is one salt: a cation and an anion.
 
-Last updated: 2026-12-09 01:15 UTC. Running now: three combined backbones, and two more seeds
-of the `none` and `vector` models.
+Last updated: 2026-12-09 04:20 UTC. Running now: ablations of the ion heads, a 150,000-step
+backbone, and the partner-recovery test on the larger model.
 
 ## Where things stand
 
 | Question | Answer so far |
 |---|---|
-| Does the code work end to end? | Yes. Checks 2-8 of the smoke test pass on the full data; the overfit and sampler checks pass with the caveats below. All three training phases, the melting-point scorer, `evaluate.py` and `sample.py` have run. |
-| Does the loss go down? | Yes, in every phase run so far (tables below). |
-| Does the exchange carry partner information? | Yes. On held-out ILs a shuffled partner costs 0.34 ± 0.13 nats per cation and 0.53 ± 0.15 per anion against the true one, and exactly 0 with `none`. One vector is enough; four vectors or atom-level attention are no better. The effect on the loss is small (0.003). |
-| Are the samples valid molecules? | Mostly. Single-ion backbone: 815 valid salts per 1,000 draws (256 steps). After training on the real ILs: 688 (128 steps), and 794 with the charge and connection rules on. Generated salts look like ionic liquids. |
+| Does the code work end to end? | Yes. All nine smoke checks pass on the CPU and on the GPU with the full data. All three training phases, the melting-point scorer, `evaluate.py` and `sample.py` have run. |
+| Does the loss go down? | Yes, in every phase (tables below). |
+| Does the exchange carry partner information? | Yes. On held-out ILs a shuffled partner costs 0.27-0.34 nats per cation and 0.53-0.62 per anion against the true one (three seeds), and exactly 0 with `none`. Given a held-out cation, the sampler produces its true anion in 17.4% of draws with `vector` and 13.8% with `none`. One vector in the last one or two layers is enough; four vectors, atom-level attention, attention pooling or an exchange in every layer are no better or worse. The effect on the loss is small (0.003) and repeats in every seed. |
+| Are the samples valid molecules? | Without rules in the sampler: 863 valid salts per 1,000 draws for the best single-ion backbone (256 steps) and 682-726 after training on the real ILs (64 steps). With three sampler rules (charge, connection, valence): 96-98%, and every cation. Generated salts look like ionic liquids. |
 | Does pretraining help? | Yes: validation loss on held-out ILs 0.5467 against 0.5636 for an IL-only model, and 583-605 valid salts per 1,000 against 479. |
-| Is the brief's recipe right? | Not the learning rates. Phase 1 wants 1e-3 (brief: 1e-4) and phase 3 wants 3e-4 with the backbone training (brief: 1e-5, frozen). |
-| What limits it? | The network could not tell how the revealed bonds connect two atoms. Two inputs that say so (`--walk-steps 12`, `--tree-feature`) raise valid salts from 709 to 815 per 1,000. A clock input does nothing. |
+| Is the brief's recipe right? | Not the learning rates. Phase 1 wants 1e-3 (brief: 1e-4) and phase 3 wants 3e-4 with the backbone training (brief: 1e-5, frozen). Both are the defaults now. |
+| What limits it? | The network could not tell how the revealed bonds connect two atoms. Two inputs that say so (walk features, tree feature; on by default now) raise valid salts from 709 to 815 per 1,000. With them in place depth pays too: 8 layers and pair pooling reach 863, and carry through to the IL model (682 against 583 valid salts, 0.009 lower loss). A clock input does nothing. |
 
 ## Data used
 
@@ -52,6 +52,14 @@ the IL classes at the same indices in both.
 
 Checks 2-8 above ran on the GPU with the full data (2026-12-08 21:13 UTC). Check 1 ran on the
 GPU with the two-dataset NIST preview, before the full download had finished.
+
+**Final code, full data, CPU (2026-12-09 02:27 UTC): all nine pass in 4 minutes.** Check 1 at
+its default 1,200 steps: loss 2.04 -> 0.39-0.40 (`vector`, `four`, `atoms`) and 0.50 (`none`); a
+shuffled partner costs 5.5-6.1 nats per ion and exactly 0 with `none`. Check 9 also runs the
+three sampler rules and requires what each one promises: no charge failure under the charge
+rule, no ion in pieces under the connection rule, no atom over its valence under the valence
+rule alone or with the other two. The sampler part was run again on the GPU after the last
+change to the connection rule (03:00 UTC) and passes.
 
 ## What the model can memorise, and what it cannot
 
@@ -411,26 +419,68 @@ A bent clock (later steps reveal fewer labels) was also tried, on an early singl
 checkpoint, 500 draws: 600 valid salts with the uniform clock, 588, 546 and 514 with exponents
 2, 3 and 5. It was removed from the code.
 
-### The connection constraint
+### Three sampler rules: charge, connection, valence
 
-The commonest failure is an ion in several pieces. `--connect` adds a sampler rule for it
-(`flow.keep_whole`): when the "no bond" draws of a step leave an ion unable to end up in one
-piece, the draws between the pieces are taken back and made again in a later step, when the
-network is told they are the last possible links. Only on an ion's last step is a bond forced,
-at the pair the network rates most likely. It is off by default, like the charge constraint, so
-that the unconstrained numbers above stay the measure of the network.
+Every invalid draw is one of three things: an ion in several pieces, an atom with more bonds
+than it can carry, or the wrong total charge. Each has a rule in the sampler. The rules are not
+learned and all three are off by default, so that the numbers above stay the measure of the
+network itself.
 
-`il_vector_ft_3e-4`, 500 draws:
+- **Charge** (`--constrain`): an atom may only take a class that leaves the ion's charge
+  reachable by the atoms still hidden.
+- **Connection** (`--connect`, `flow.keep_whole`): when the "no bond" draws of a step leave an
+  ion unable to end up in one piece, the draws between the pieces are taken back and made
+  again in a later step, when the network is told they are the last possible links. Only on
+  an ion's last step is a bond forced, at the pair the network rates most likely.
+- **Valence** (`--valence`, `flow.keep_valence`): no bond order that an atom has no room for,
+  and no atom class that the atom's bonds already exceed. The limits are asked of RDKit, which
+  is also the judge of validity. Bonds drawn in the same step that together overfill an atom
+  are taken back and drawn again later.
 
-| Sampler | Valid cations | Valid anions | Valid salts | Remaining failures (cation / anion) |
+`il_vector_ft_3e-4`, 1,000 draws, 64 steps unless stated:
+
+| Sampler | Valid cations | Valid anions | Valid salts | Remaining failures per 1,000 (cation / anion) |
 |---|---|---|---|---|
-| 64 steps | 796 | 716 | 580 | pieces 142 / 114, valence 46 / 154, charge 16 / 16 |
-| 64 steps, `--connect` | 924 | 784 | 734 | valence 62 / 202, charge 14 / 14 |
-| 64 steps, `--connect --constrain` | 936 | 824 | 778 | valence 64 / 176 |
-| 128 steps, `--connect --constrain` | 960 | 828 | 794 | valence 40 / 172 |
+| no rules | 802 | 724 | 583 | pieces 147 / 108, valence 38 / 148, charge 13 / 20 |
+| `--connect` | 932 | 789 | 731 | valence 51 / 189, charge 17 / 22 |
+| `--valence` | 850 | 749 | 642 | pieces 135 / 230, charge 15 / 21 |
+| `--connect --constrain` | 941 | 830 | 783 | valence 59 / 170 |
+| `--connect --valence` | 982 | 945 | 927 | pieces 1 / 24, charge 17 / 31 |
+| all three | 1000 | 967 | **967** | pieces 0 / 33 |
+| all three, 32 steps | 1000 | 978 | 978 | pieces 0 / 22 |
+| all three, 128 steps | 999 | 980 | 979 | pieces 1 / 20 |
+| all three, 256 steps | 1000 | 979 | 979 | pieces 0 / 21 |
 
-With both rules 96% of cations are valid. What is left is valence, almost all of it in
-fluorinated anions.
+All three rules on other checkpoints, 64 steps:
+
+| Checkpoint | Valid salts without rules | Valid salts with all three |
+|---|---|---|
+| `il_vector_ft_3e-4`, seeds 0 / 1 / 2 | 583 / 576 / 586 | 967 / 978 / 970 |
+| `il_none_ft_3e-4`, seeds 0 / 1 / 2 | 640 / 653 / 624 | 965 / 978 / 962 |
+| `lone_walk_tree` (single-ion backbone) | 736 | 1000 |
+| `lone_wt_pool_8x8` (single-ion backbone) | 771 | 999 |
+
+- **With all three rules 96-98% of draws are valid salts**, against 58-65% without, and every
+  cation is valid. One rule alone does little, because fixing one failure exposes another:
+  with `--valence` alone the anions that were over valence come out in pieces instead.
+- **The gap between `none` and `vector` closes** (mean 968 against 972). The exchange cost
+  validity only through failures the rules remove.
+- **With the rules the number of steps stops mattering**: 32 steps give 978. That halves the
+  cost of sampling.
+- **What is left is anions in pieces, 2-3%, and only in the models trained on ILs** (the
+  single-ion backbones reach 999-1000). They are perfluorinated anions: the network builds a
+  complete, saturated anion out of fewer atoms than it was asked for and the remaining
+  fluorines have nothing left to bond to (`F.O=C([O-])C(F)(F)F`,
+  `FC(F)(F)F.O=S1(=O)[N-]S(=O)(=O)C1(F)F`). The connection rule counts free valences (joining
+  k pieces takes 2 (k - 1) of them) and takes back steps that use up the last ones; that
+  halved this failure (44 to 21.5 per 1,000 anions on 2,000 draws) and did not end it. A
+  hidden atom is counted as able to carry anything until it is revealed, which is where the
+  count is too generous.
+- **Valid is not the same as good.** The rules turn broken draws into molecules, and those are
+  more often unfamiliar ones. Of the distinct valid salts, 31% have two ions that are not in
+  the training ILs without rules and 42% with them, and the distinct anions that no training
+  IL has go from 247 to 415 per 1,000 draws. Training salts reproduced go from 16 to 28 per
+  1,000 draws, about in step with the valid count (583 to 967).
 
 ## Melting-point scorer
 
@@ -449,20 +499,31 @@ guide to which predictions to trust.
 
 ## How to reproduce
 
-Walk and tree features and the phase-1 learning rate are the defaults now, so the main line is:
+Walk and tree features and the measured learning rates of phases 1 and 3 are the defaults now.
+Runs named `*_ft_3e-4` were made with `--no-freeze-backbone --lr 3e-4` before those became the
+defaults of phase 3.
 
 ```bash
 python scripts/model/smoke_test.py --device cuda
+
+# the default backbone (4 layers, 0.65 million parameters): most tables above
 python scripts/model/train/pre_lone_ions.py --name lone_walk_tree
 python scripts/model/train/pre_pairs.py --start lone_walk_tree --name pairs_vector --exchange vector
-python scripts/model/train/il_finetune.py --start pairs_vector --name il_vector_ft_3e-4 --no-freeze-backbone --lr 3e-4
-python scripts/model/evaluate.py --name il_vector_ft_3e-4 --draws 1000 --steps 128 --connect --constrain
+python scripts/model/train/il_finetune.py --start pairs_vector --name il_vector_ft_3e-4
+
+# the best backbone measured (8 layers, 8 heads, pair pooling, 1.3 million parameters)
+python scripts/model/train/pre_lone_ions.py --name lone_wt_pool_8x8 --pair-pooling --layers 8 --heads 8
+python scripts/model/train/pre_pairs.py --start lone_wt_pool_8x8 --name pairs_vector_big --exchange vector
+python scripts/model/train/il_finetune.py --start pairs_vector_big --name il_vector_big
+
+python scripts/model/evaluate.py --name il_vector_big --draws 1000
+python scripts/model/evaluate.py --name il_vector_big --draws 1000 --tag rules --constrain --connect --valence
 python scripts/model/train/predictor.py
 ```
 
 The ablation rows change one flag each: `--walk-steps 0`, `--no-tree-feature`, `--clock-inputs`,
 `--pair-pooling`, `--layers 8 --heads 8` in phase 1; `--exchange none|vector|four|atoms` in
-phase 2; `--lr`, `--freeze-backbone`, `--scratch`, `--seed` in phase 3; `--steps`,
-`--temperature`, `--reveal certain`, `--guidance`, `--order`, `--constrain`, `--connect` in
-`evaluate.py`. Every run writes `data/model/<name>/log.jsonl` and `eval*.json`, which is where
+phase 2; `--lr`, `--freeze-backbone`, `--scratch`, `--seed`, `--ema` in phase 3; `--steps`,
+`--temperature`, `--reveal certain`, `--guidance`, `--order`, `--constrain`, `--connect`,
+`--valence` in `evaluate.py`. Every run writes `data/model/<name>/log.jsonl` and `eval*.json`, which is where
 the numbers in this file come from.
