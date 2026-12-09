@@ -78,6 +78,15 @@ def sinusoid(value: Tensor, width: int, longest: float) -> Tensor:
     return torch.cat([angle.sin(), angle.cos()], -1)
 
 
+def connected(adjacency: Tensor) -> Tensor:
+    """(M, N, N) bool: does a path of `adjacency` (M, N, N) bool lead from atom i to atom j? Every atom reaches itself."""
+    width = adjacency.shape[1]
+    reach = (adjacency | torch.eye(width, dtype=torch.bool, device=adjacency.device)).double()
+    for _ in range(max(1, math.ceil(math.log2(width)))):  # each squaring doubles the path length covered
+        reach = (reach @ reach).clamp(max=1)
+    return reach > 0
+
+
 def tree_inclusion(bonds: Tensor, mask: Tensor, bond_mask: int) -> Tensor:
     """For every hidden bond, how likely a random spanning tree of the still-possible graph includes it.
 
@@ -100,13 +109,7 @@ def tree_inclusion(bonds: Tensor, mask: Tensor, bond_mask: int) -> Tensor:
     hidden = (bonds == bond_mask) & real & ~eye
     shown = (bonds > 0) & (bonds < bond_mask) & real
 
-    def components(adjacency: Tensor) -> Tensor:
-        reach = (adjacency | eye).double()
-        for _ in range(max(1, math.ceil(math.log2(width)))):
-            reach = (reach @ reach).clamp(max=1)
-        return reach > 0
-
-    together = components(shown)  # (M, N, N): same revealed fragment
+    together = connected(shown)  # (M, N, N): same revealed fragment
     first = together.double().argmax(-1)  # each atom's fragment, named by its lowest slot
     member = F.one_hot(first, width).double() * mask[:, :, None]  # (M, N, fragments)
     possible = (hidden & ~together).double()
@@ -122,7 +125,7 @@ def tree_inclusion(bonds: Tensor, mask: Tensor, bond_mask: int) -> Tensor:
     diagonal = torch.diagonal(inverse, dim1=1, dim2=2)
     resistance = diagonal[:, :, None] + diagonal[:, None, :] - 2 * inverse
     value = (member @ resistance @ member.transpose(1, 2)).clamp(0, 1) * possible
-    stranded = ~components(shown | hidden)[:, 0].masked_fill(~mask, True).all(-1)
+    stranded = ~connected(shown | hidden)[:, 0].masked_fill(~mask, True).all(-1)
     flags = torch.stack([value, (together & hidden).double(), stranded[:, None, None].expand_as(value).double()], -1)
     return flags.float()
 
@@ -155,12 +158,9 @@ def walk_features(bonds: Tensor, mask: Tensor, bond_mask: int, steps: int) -> tu
         powers = [step]
         for _ in range(steps - 1):
             powers.append(powers[-1] @ step)
-        reach = shown + eye
-        for _ in range(max(1, math.ceil(math.log2(mask.shape[1])))):
-            reach = (reach @ reach).clamp(max=1)
         walks = torch.stack(powers, -1)
         returns = torch.diagonal(walks, dim1=1, dim2=2).transpose(1, 2)
-        return torch.cat([walks, reach[..., None]], -1), returns
+        return torch.cat([walks, connected(shown > 0)[..., None].float()], -1), returns
 
 
 class StateEmbedding(nn.Module):
