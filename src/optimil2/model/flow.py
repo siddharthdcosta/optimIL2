@@ -495,6 +495,7 @@ def sample(
     guidance: float = 1.0,
     constrain: bool | None = None,
     connect: bool | None = None,
+    valence: bool | None = None,
     order: str = "together",
     reveal: str = "random",
     temperature: float = 1.0,
@@ -510,9 +511,9 @@ def sample(
     `reveal` is "random" (every hidden label has the same chance each step,
     the rule the flow is derived from) or "certain" (the same number of
     labels, the most certain first; see `most_certain`). `temperature` below
-    1 sharpens the predictions that labels are drawn from. `constrain` and
-    `connect` turn on the charge and the connection constraint; None takes
-    the checkpoint's setting.
+    1 sharpens the predictions that labels are drawn from. `constrain`,
+    `connect` and `valence` turn on the charge, connection and valence
+    constraints; None takes the checkpoint's setting.
     """
     if reveal not in ("random", "certain"):
         raise ValueError(f"reveal must be 'random' or 'certain', got {reveal!r}")
@@ -520,6 +521,7 @@ def sample(
     steps = steps or config.sample_steps
     constrain = config.charge_constraint if constrain is None else constrain
     connect = config.connect_constraint if connect is None else connect
+    valence = config.valence_constraint if valence is None else valence
     table = reachable_charges(config) if constrain else None
     device = start.size.device
     fixed = torch.zeros(len(start), dtype=torch.bool, device=device) if fixed is None else fixed
@@ -529,6 +531,8 @@ def sample(
         begin[late & (start.partner >= 0)] = steps
     total = int(begin.max()) + steps
 
+    limits = valence_limits(config).to(device) if valence else None
+    orders = torch.tensor([*config.bond_orders, 0], device=device)  # what a bond class uses up; MASK nothing yet
     done = torch.where(fixed, 1.0, 0.0)
     state = hide(State(start.atoms, start.bonds, start.size, start.sign, start.partner, done), ~fixed, config)
     mask, pairs = start.mask, start.pairs
@@ -540,6 +544,14 @@ def sample(
         chance = reveal_probability(time, 1 / steps).masked_fill(local >= steps - 1, 1.0)  # the last step reveals all
         chance = (chance * active).float()
         atom_probabilities, bond_probabilities = predict(model, state, guidance, temperature)
+        fits = None
+        if limits is not None:  # no class the atom's bonds already exceed, no bond order an atom has no room for
+            used = orders[state.bonds].sum(-1)
+            fits = limits[:-1] >= used[:, :, None]
+            atom_probabilities = restrict(atom_probabilities, fits)
+            room = (limits[state.atoms] - used).clamp(min=0)
+            room = torch.minimum(room[:, :, None], room[:, None, :])
+            bond_probabilities = restrict(bond_probabilities, orders[:-1] <= room[..., None])
 
         hidden_atom = (state.atoms == config.num_atom_classes) & mask
         hidden_bond = (state.bonds == config.num_bond_classes) & pairs
@@ -552,14 +564,21 @@ def sample(
             reveal_atom = hidden_atom & (draw < chance[:, None])
             draw = torch.rand(hidden_bond.shape, generator=generator, device=device)
             reveal_bond = hidden_bond & (draw < chance[:, None, None])
-        atoms = draw_atoms(atom_probabilities, reveal_atom, state, config, generator, table)
+        atoms = draw_atoms(atom_probabilities, reveal_atom, state, config, generator, table, fits)
         bonds = state.bonds.clone()
         if reveal_bond.any():
             bonds[reveal_bond] = torch.multinomial(bond_probabilities[reveal_bond], 1, generator=generator)[:, 0]
             lower = reveal_bond.transpose(1, 2)
             bonds[lower] = bonds.transpose(1, 2)[lower]  # one draw per unordered pair, mirrored
-            if connect:
-                bonds = keep_whole(bonds, state.bonds, mask, bond_probabilities, active & (local >= steps - 1))
+        last = active & (local >= steps - 1)
+        spare = None
+        if limits is not None:
+            spare = partial(spare_valence, capacity=limits[atoms], orders=orders)
+            bonds = keep_valence(bonds, state.bonds, spare, bond_probabilities, last)
+        if connect:
+            bonds, stuck = keep_whole(bonds, state.bonds, mask, bond_probabilities, last, spare)
+            atoms = torch.where(stuck[:, None], state.atoms, atoms)  # a stuck ion does not take this step
+            bonds = torch.where(stuck[:, None, None], state.bonds, bonds)
         state = State(atoms, bonds, state.size, state.sign, state.partner, state.time)
     return state.atoms, state.bonds
 
