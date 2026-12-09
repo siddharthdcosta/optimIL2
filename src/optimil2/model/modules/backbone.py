@@ -8,6 +8,7 @@ update when it is given one.
 
     state --StateEmbedding--> x (M, N, width)            one vector per atom
                               e (M, N, N, pair_width)    one vector per atom pair
+                              g (M, width)               the ion's super node, with Config.super_node
     each layer:   x <- atoms attend to atoms, biased by e;  x <- atom feed-forward
                   x <- ion heads (adapter, then exchange)   if given
                   e <- pair update reading both atoms;      (bond predictions come from e alone)
@@ -49,6 +50,17 @@ Decisions:
   every atom are inputs. `Config.pair_pooling` adds a second route for the
   ablation: each atom reads the mean and the maximum of its pair vectors,
   so what the pairs of one atom have worked out can be weighed together.
+- `Config.super_node` gives every ion one more node for the ablation. It
+  holds no atom: it starts from a learned vector plus what is known of the
+  whole ion (sign, size, how much is hidden, charge left to place), and in
+  every layer it attends to all atoms of its ion and they attend to it,
+  through the same attention as the atoms. It is a summary of the ion that
+  is built up over the layers, where a mean of the atom vectors is made
+  afresh each time. It has no pair vectors, so the attention scores to and
+  from it are shifted by learned numbers per head, and it takes no part in
+  the pair update or in any prediction. Being one node per ion with no slot,
+  it leaves the equivariance intact. `exchange_pool="super"` sends it to the
+  partner as the message between the ions (ion_heads.py).
 - The pair update is symmetric by construction: it reads the old pair
   vector, the sum of the two atom vectors and their absolute difference. The
   bond logits of (i, j) and (j, i) are therefore the same numbers.
@@ -189,10 +201,12 @@ class StateEmbedding(nn.Module):
         self.walk_steps = config.walk_steps
         self.walks = nn.Linear(config.walk_steps + 1, pair_width) if config.walk_steps else None
         self.returns = nn.Linear(config.walk_steps, width) if config.walk_steps else None
+        self.super_node = nn.Parameter(torch.randn(width) * 0.02) if config.super_node else None
         self.register_buffer("charges", torch.tensor([*config.atom_charges, 0]), persistent=False)
         self.register_buffer("orders", torch.tensor([*config.bond_orders, 0, 0]), persistent=False)
 
-    def forward(self, state: State) -> tuple[Tensor, Tensor]:
+    def forward(self, state: State) -> tuple[Tensor, Tensor, Tensor | None]:
+        """(x, e, g): atom vectors, pair vectors, and the super node of each ion or None without one."""
         mask = state.mask
         eye = torch.eye(mask.shape[1], dtype=torch.bool, device=mask.device)
         real = mask[:, :, None] & mask[:, None, :] & ~eye
@@ -245,7 +259,7 @@ class StateEmbedding(nn.Module):
         if self.walks is not None:
             walks, returns = walk_features(state.bonds, mask, self.bond_mask, self.walk_steps)
             x, e = x + self.returns(returns), e + self.walks(walks)
-        return x, e
+        return x, e, None if self.super_node is None else self.super_node + per_ion
 
 
 class Layer(nn.Module):
@@ -259,6 +273,8 @@ class Layer(nn.Module):
         self.query_key_value = nn.Linear(width, 3 * width)
         self.bias = nn.Linear(pair_width, config.heads)
         self.attended = nn.Linear(width, width)
+        # Score shifts per head for atom -> super node, super node -> atom and super node -> itself.
+        self.super_bias = nn.Parameter(torch.zeros(3, config.heads)) if config.super_node else None
         self.pooled = (
             nn.Sequential(nn.LayerNorm(2 * pair_width), nn.Linear(2 * pair_width, width))
             if config.pair_pooling
@@ -274,24 +290,39 @@ class Layer(nn.Module):
             nn.Linear(3 * pair_width, 2 * pair_width), nn.GELU(), nn.Linear(2 * pair_width, pair_width)
         )
 
-    def update_atoms(self, x: Tensor, e: Tensor, mask: Tensor) -> Tensor:
+    def update_atoms(self, x: Tensor, e: Tensor, mask: Tensor, g: Tensor | None = None) -> tuple[Tensor, Tensor | None]:
         """Attention within the ion, each score shifted by a number read from the pair vector; then feed-forward.
 
         With `Config.pair_pooling` the atom also reads its pair vectors pooled over its partners.
+        With a super node `g` (M, width), it joins the attention as one more
+        node, after the atoms, and is updated with them. Returns (x, g).
         """
-        count, slots, width = x.shape
-        parts = self.query_key_value(self.norm_attend(x)).view(count, slots, 3, self.heads, width // self.heads)
-        query, key, value = parts.permute(2, 0, 3, 1, 4)  # each (M, heads, N, width / heads)
+        count, atoms, width = x.shape
         bias = self.bias(e).permute(0, 3, 1, 2)  # (M, heads, N, N): from query atom i to key atom j
-        bias = bias.masked_fill(~mask[:, None, None, :], float("-inf"))  # PAD slots are never attended to
+        attendable = mask
+        if g is not None:
+            x = torch.cat([x, g[:, None, :]], 1)
+            to_super, from_super, itself = self.super_bias.to(bias.dtype)
+            bias = F.pad(bias, (0, 1, 0, 1))
+            bias[:, :, :atoms, atoms] = to_super[None, :, None]
+            bias[:, :, atoms, :atoms] = from_super[None, :, None]
+            bias[:, :, atoms, atoms] = itself
+            attendable = F.pad(mask, (0, 1), value=True)
+        slots = x.shape[1]
+        parts = self.query_key_value(self.norm_attend(x)).view(count, slots, 3, self.heads, width // self.heads)
+        query, key, value = parts.permute(2, 0, 3, 1, 4)  # each (M, heads, slots, width / heads)
+        bias = bias.masked_fill(~attendable[:, None, None, :], float("-inf"))  # PAD slots are never attended to
         attended = F.scaled_dot_product_attention(query, key, value, attn_mask=bias.to(query.dtype))
         x = x + self.attended(attended.transpose(1, 2).reshape(count, slots, width))
+        if g is not None:
+            x, g = x[:, :atoms], x[:, atoms]
+            g = g + self.atom_ff(g)
         if self.pooled is not None:
             partners = mask[:, None, :, None]  # the pairs (i, j) of atom i whose j is a real atom
             mean = (e * partners).sum(2) / mask.sum(1).clamp(min=1)[:, None, None]
             highest = e.masked_fill(~partners, float("-inf")).amax(2)
             x = x + self.pooled(torch.cat([mean, highest], -1).to(x.dtype))
-        return x + self.atom_ff(x)
+        return x + self.atom_ff(x), g
 
     def update_pairs(self, x: Tensor, e: Tensor) -> Tensor:
         """Each pair reads its old vector, the sum of its two atoms and their absolute difference."""
@@ -320,7 +351,7 @@ class Backbone(nn.Module):
         )
 
     def forward(
-        self, state: State, heads: Callable[[int, Tensor, State], Tensor] | None = None
+        self, state: State, heads: Callable[[int, Tensor, State, Tensor | None], Tensor] | None = None
     ) -> tuple[Tensor, Tensor]:
         """(atom logits (M, N, atom classes), bond logits (M, N, N, bond classes)) for every slot and slot pair.
 
@@ -329,11 +360,11 @@ class Backbone(nn.Module):
         bond logits mean nothing and are for the caller to ignore.
         """
         mask = state.mask
-        x, e = self.embed(state)
+        x, e, g = self.embed(state)
         for index, layer in enumerate(self.layers):
-            x = layer.update_atoms(x, e, mask)
+            x, g = layer.update_atoms(x, e, mask, g)
             if heads is not None:
-                x = heads(index, x, state)
+                x = heads(index, x, state, g)
             e = layer.update_pairs(x, e)
         atom_logits = self.atom_head(x).float()
         atom_logits[..., PAD] = float("-inf")

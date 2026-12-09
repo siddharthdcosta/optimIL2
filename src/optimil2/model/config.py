@@ -75,6 +75,7 @@ class Config:
     tree_feature: bool = True  # feed the spanning-tree inclusion value of each hidden bond
     walk_steps: int = 12  # feed how the revealed bonds join each atom pair, as walks of up to this many bonds; 0 is off
     pair_pooling: bool = False  # atoms also read the mean and the maximum of their pair vectors in every layer
+    super_node: bool = False  # one extra node per ion that every atom attends to and that attends to every atom
 
     # ---- ion heads: what is added on top of a pretrained backbone ----
     ion_heads: bool = False  # False is the backbone alone, which is all that lone-ion pretraining trains
@@ -82,7 +83,7 @@ class Config:
     exchange: str = "vector"  # what crosses between the two ions: none | vector | four | atoms
     exchange_layers: int = 2  # the exchange sits in this many of the last layers
     exchange_width: int = 32  # width of the attention used by `four` and `atoms`
-    exchange_pool: str = "mean"  # how `vector` summarises an ion: mean | attention
+    exchange_pool: str = "mean"  # how `vector` summarises an ion: mean | attention | super (the super node's vector)
 
     # ---- flow ----
     snap_probability: float = 0.10  # share of salts with one ion snapped to fully revealed or fully hidden
@@ -111,8 +112,10 @@ class Config:
     def __post_init__(self) -> None:
         if self.exchange not in EXCHANGES:
             raise ValueError(f"exchange must be one of {EXCHANGES}, got {self.exchange!r}")
-        if self.exchange_pool not in ("mean", "attention"):
-            raise ValueError(f"exchange_pool must be 'mean' or 'attention', got {self.exchange_pool!r}")
+        if self.exchange_pool not in ("mean", "attention", "super"):
+            raise ValueError(f"exchange_pool must be 'mean', 'attention' or 'super', got {self.exchange_pool!r}")
+        if self.exchange_pool == "super" and not self.super_node:
+            raise ValueError("exchange_pool 'super' sends the super node's vector, so it needs super_node")
         if self.width % self.heads:
             raise ValueError(f"width {self.width} is not divisible by heads {self.heads}")
 

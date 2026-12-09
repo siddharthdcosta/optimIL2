@@ -21,8 +21,11 @@ What crosses between the ions is `Config.exchange`, a ladder of widths:
 
     none     a learned constant. The control: same parameters and shapes as
              `vector`, no partner content.
-    vector   one pooled vector per ion, projected and added to every atom
-             of the other ion.
+    vector   one vector per ion, projected and added to every atom of the
+             other ion. `Config.exchange_pool` says which vector: the mean
+             of the ion's atom vectors (the default), an attention-weighted
+             sum of them, or the ion's super node (`super`, which needs
+             `Config.super_node`; see backbone.py).
     four     four pooled vectors per ion; each atom of the other ion attends
              over them.
     atoms    every atom of one ion attends over every atom of the other.
@@ -104,18 +107,20 @@ class Inbound(nn.Module):
             scores = scores.masked_fill(~mask[:, None, :], float("-inf"))
         return scores.softmax(-1) @ self.value(memory)
 
-    def forward(self, x: Tensor, partner: Tensor, mask: Tensor, present: Tensor) -> Tensor:
+    def forward(self, x: Tensor, partner: Tensor, mask: Tensor, present: Tensor, summary: Tensor | None) -> Tensor:
         """The gated message for every atom of x.
 
         partner (M, N, width) and mask (M, N) are the atoms of each ion's
         partner and which of them are real; `present` (M,) says whether the
-        ion has a partner at all.
+        ion has a partner at all. `summary` (M, width) is the partner's
+        super node, read by the `vector` exchange when it pools by `super`.
         """
         there = present[:, None, None]
         if self.mode == "none":
             message = self.project(self.nobody)[None].expand(len(x), -1, -1)
         elif self.mode == "vector":
-            message = self.project(torch.where(there, self.summarise(partner, mask), self.nobody))
+            pooled = summary[:, None, :] if self.pool == "super" else self.summarise(partner, mask)
+            message = self.project(torch.where(there, pooled, self.nobody))
         elif self.mode == "four":
             message = self.project(self.attend(x, torch.where(there, self.summarise(partner, mask), self.nobody), None))
         else:
@@ -140,8 +145,11 @@ class IonHeads(nn.Module):
             {str(layer): nn.ModuleList(Inbound(config) for _ in range(2)) for layer in range(first, config.layers)}
         )
 
-    def forward(self, layer: int, x: Tensor, state: State) -> Tensor:
-        """x (M, N, width) with the layer's adapter added and, in an exchange layer, the partner's message."""
+    def forward(self, layer: int, x: Tensor, state: State, g: Tensor | None = None) -> Tensor:
+        """x (M, N, width) with the layer's adapter added and, in an exchange layer, the partner's message.
+
+        `g` (M, width) holds the super node of every ion, if the backbone has one.
+        """
         anion = (state.sign < 0)[:, None, None]
         cation_adapter, anion_adapter = self.adapters[layer]
         x = x + torch.where(anion, anion_adapter(x), cation_adapter(x))
@@ -149,9 +157,12 @@ class IonHeads(nn.Module):
             present = state.partner >= 0
             rows = state.partner.clamp(min=0)
             partner, mask = x[rows], state.mask[rows]
+            summary = None if g is None else g[rows]
             into_cation, into_anion = self.exchange[str(layer)]
             message = torch.where(
-                anion, into_anion(x, partner, mask, present), into_cation(x, partner, mask, present)
+                anion,
+                into_anion(x, partner, mask, present, summary),
+                into_cation(x, partner, mask, present, summary),
             )
             x = x + message
         return x

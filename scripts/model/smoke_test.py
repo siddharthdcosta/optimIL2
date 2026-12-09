@@ -69,6 +69,7 @@ def variants(config: Config) -> dict[str, Config]:
     """Every head variant that changes what the network computes."""
     out = {mode: config.replace(ion_heads=True, exchange=mode) for mode in EXCHANGES}
     out["vector, attention pool"] = config.replace(ion_heads=True, exchange="vector", exchange_pool="attention")
+    out["vector, super node"] = config.replace(ion_heads=True, super_node=True, exchange_pool="super")
     out["vector, clock, pair pooling"] = config.replace(ion_heads=True, clock_inputs=True, pair_pooling=True)
     out["vector, no walk or tree features"] = config.replace(ion_heads=True, walk_steps=0, tree_feature=False)
     return out
