@@ -273,6 +273,7 @@ def draw_atoms(
     config: Config,
     generator: torch.Generator | None,
     table: Tensor | None,
+    fits: Tensor | None = None,
 ) -> Tensor:
     """Draw a class for every atom marked in `reveal` (M, N); returns the atoms of `state` with those filled in.
 
@@ -280,7 +281,10 @@ def draw_atoms(
     the atoms of an ion are then drawn one after another, each restricted to
     classes that leave the ion's target charge reachable by the atoms still
     hidden, so that two atoms revealed in the same step cannot both spend
-    the same charge.
+    the same charge. `fits` (M, N, classes) marks the classes the valence
+    constraint allows. `probabilities` already leave the others out; it is
+    needed where the network gives no weight to any class the charge
+    allows, so that the fallback does not pick one the valence forbids.
     """
     atoms = state.atoms.clone()
     if table is None:
@@ -299,7 +303,10 @@ def draw_atoms(
         allowed = table[(hidden[rows, None] - 1).expand_as(left), left.clamp(0, 2 * CHARGE_RANGE)] & inside
         allowed[:, PAD] = False
         weights = probabilities[rows, slot] * allowed
-        dead = weights.sum(1) <= 0  # the network gives no weight to any allowed class: fall back to them all
+        if fits is not None:  # the network gives no weight to any allowed class: those within valence first,
+            dead = weights.sum(1) <= 0
+            weights[dead] = (allowed[dead] & fits[rows[dead], slot]).float()
+        dead = weights.sum(1) <= 0  # then fall back to them all
         weights[dead] = allowed[dead].float()
         dead = weights.sum(1) <= 0  # no class is allowed at all: the state was infeasible, draw unconstrained
         weights[dead] = probabilities[rows[dead], slot]
