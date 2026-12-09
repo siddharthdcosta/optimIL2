@@ -59,8 +59,9 @@ flags for 32/128. Modes: both ions from noise (primary), fix-cation,
 fix-anion. Recompute logits every step.
 
 **Network.** Lives at `src/optimil2/model/` (repo src-layout). `backbone`
-wraps the existing `model_primitive/denoiser.py` `Layer` math rather than
-forking it. Self-attention is **block-diagonal**: cross-block keys are masked
+is written from scratch there. It imports nothing from `model_primitive/`,
+which is deleted at the end of this build (see the human's instructions at
+the bottom). Self-attention is **block-diagonal**: cross-block keys are masked
 out in every layer — the exchange is the only route between ions. Input
 vectors carry role embeddings (cation/anion) plus projected state scalars:
 per-ion unresolved-slot counts, remaining charge budget, drawn size; per-edge
@@ -157,7 +158,9 @@ stages, then minimal eval entry points.
    is never spent twice within a reveal group.
 9. Sampler end-to-end at 32/64/128 steps on the overfit model; outputs
    decodable or recorded failures.
-10. Existing `checks.py` and `scripts/model/smoke_test.py` keep passing.
+10. Purge: once `model_primitive/` and its two smoke-test scripts in
+    `scripts/model/` are deleted, nothing in `src/` or `scripts/` imports
+    them, and tests 1–9 still pass.
 
 ## Future work packages (ablations — not this session)
 
@@ -168,7 +171,9 @@ stages, then minimal eval entry points.
 - Spanning-tree edge feature: on vs zeroed input channel.
 - Per-ion clock (noise-level) inputs: on vs off.
 - Partner-contrast guidance at sampling: guidance-strength sweep.
-- Noise-process comparison: masked flow vs the repo's marginal diffusion.
+- Noise-process comparison: masked flow vs the repo's marginal diffusion
+  (deleted in this build; its last version is in git history before the
+  purge commit).
 - Pairing readout from the trained network's ion vectors, plus an optional
   contrastive auxiliary loss.
 - Backbone size: 4 layers / 4 heads vs 8 layers / 8 heads.
