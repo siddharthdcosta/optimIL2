@@ -72,6 +72,7 @@ class Config:
     sample_steps: int = 64
     charge_constraint: bool = False  # hard charge-budget rule in the sampler; off unless charge failures dominate
     connect_constraint: bool = False  # sampler rule that keeps every ion in one piece (flow.keep_whole)
+    valence_constraint: bool = False  # sampler rule that keeps every atom within its valence (flow.keep_valence)
 
     # ---- training ----
     seed: int = 0
