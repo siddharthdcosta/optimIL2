@@ -234,6 +234,38 @@ def reachable_charges(config: Config) -> Tensor:
     return table
 
 
+def valence_limits(config: Config) -> Tensor:
+    """(atom classes + 1,) the most bond orders an atom of each class can carry; the last is for a hidden atom.
+
+    Asked of RDKit, which is also the judge of validity in data.read_out:
+    the largest number of single bonds to fluorine that it accepts on an
+    atom of that element and formal charge. Fewer are always accepted
+    (hydrogens fill the rest), so the largest is the whole rule. A hidden
+    atom may yet become any class and gets the largest limit of all
+    (giving it the limit of its likeliest class instead was measured and
+    left more ions in pieces: 94 against 46 per 1,000 anions).
+    """
+
+    def accepted(symbol: str, charge: int, bonds: int) -> bool:
+        mol = Chem.RWMol()
+        centre = Chem.Atom(symbol)
+        centre.SetFormalCharge(charge)
+        mol.AddAtom(centre)
+        for _ in range(bonds):
+            mol.AddBond(0, mol.AddAtom(Chem.Atom("F")), Chem.BondType.SINGLE)
+        with rdBase.BlockLogs():
+            try:
+                Chem.SanitizeMol(mol)
+            except Chem.MolSanitizeException:
+                return False
+        return True
+
+    limits = [0]  # PAD
+    for symbol, charge in zip(config.atom_symbols[1:], config.atom_charges[1:]):
+        limits.append(max(bonds for bonds in range(9) if accepted(symbol, charge, bonds)))
+    return torch.tensor([*limits, max(limits)])
+
+
 def draw_atoms(
     probabilities: Tensor,
     reveal: Tensor,
