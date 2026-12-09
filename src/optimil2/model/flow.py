@@ -384,6 +384,11 @@ def restrict(probabilities: Tensor, allowed: Tensor) -> Tensor:
     return torch.where(total > 0, kept / total.clamp(min=1e-30), even)
 
 
+def spare_valence(bonds: Tensor, capacity: Tensor, orders: Tensor) -> Tensor:
+    """(M, N) the bond orders each atom can still carry (`capacity` minus what its bonds use); negative if over."""
+    return capacity - orders[bonds].sum(-1)
+
+
 def keep_whole(bonds: Tensor, before: Tensor, mask: Tensor, probabilities: Tensor, last: Tensor) -> Tensor:
     """Take back what a sampler step did that leaves an ion unable to end up in one piece; returns the bonds.
 
