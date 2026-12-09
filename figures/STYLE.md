@@ -1,0 +1,50 @@
+# Figure style
+
+Every figure in `figures/` follows this style. `theme.py` implements it: call
+`apply_theme()` before plotting and `save()` to write the file.
+
+## Size and output
+
+- Small, clean, vector figures. A single panel is about 2.8 × 2.2 in.
+- Saved as PDF: 300 dpi, `bbox_inches="tight"`, `pad_inches=0.05`, `pdf.fonttype=42`.
+- White background.
+
+## Text
+
+- Font: Helvetica, falling back to Arial. Sherlock has neither installed, so
+  figures made there fall back to DejaVu Sans; make final versions on a machine
+  that has Helvetica or Arial.
+- Axis labels and titles 7 pt, tick labels 6 pt, value labels 6.5 pt.
+- Legend 5.5 pt with no frame.
+- Panel letters 8 pt bold lowercase at the top left.
+- Lowercase text for axis and category labels.
+
+## Axes
+
+- Text and axes are near-black `#2B2B2B`.
+- No top or right spines. Heatmaps, stacked bars and precision-recall plots get a full box.
+- No grid. Axes 0.5 pt, ticks outward and 3 pt long.
+- Rotate crowded x labels 45° (right-aligned). Keep grouped-bar labels horizontal with no tick marks.
+
+## Colour
+
+- Main colour, used for "ours": teal `#3CAFB9`.
+- Comparison colour: orange `#F5870F`, desaturated about 40% when it sits beside teal.
+- Grays: `#4A4A4A`, `#999999`, `#E0E0E0`.
+- Single-series category plots use one teal desaturated 40% for every category, not a rainbow.
+- In model comparisons "ours" is solid teal and goes last; competitors take muted, darker batlow-like hues.
+- Sequential heatmaps run white to teal. Diverging ones run orange to white to teal. Thin white cell gridlines.
+
+## Marks
+
+- Bar, box, violin and histogram fills: alpha 0.27, no outlines, slightly rounded top corners. The "ours" bar is solid.
+- Error bars: thin (0.5 pt) black with small caps.
+- Lines: ours at 1.0 pt, others at 0.6 pt, small round white-edged markers, faint CI bands (alpha 0.08–0.12).
+- Scatter points: small, alpha 0.3–0.4, no edge.
+
+## Layout of this folder
+
+- `theme.py`: the style as code.
+- `figN_<name>.py`: one script per figure. Each computes its numbers from the data volume, saves them to `data/`, and draws from that file, so a figure can be redrawn with `--plot-only` without the data volume.
+- `data/`: the small JSON file behind each figure.
+- `out/`: the drawn figures, one PDF per script.
