@@ -515,8 +515,8 @@ python scripts/model/train/pre_lone_ions.py --name lone_wt_pool_8x8 --pair-pooli
 python scripts/model/train/pre_pairs.py --start lone_wt_pool_8x8 --name pairs_vector_big --exchange vector
 python scripts/model/train/il_finetune.py --start pairs_vector_big --name il_vector_big
 
-python scripts/model/evaluate.py --name il_vector_big --draws 1000
-python scripts/model/evaluate.py --name il_vector_big --draws 1000 --tag rules --constrain --connect --valence
+python scripts/evaluation/generation.py --name il_vector_big --draws 1000
+python scripts/evaluation/generation.py --name il_vector_big --draws 1000 --tag rules --constrain --connect --valence
 python scripts/model/train/predictor.py
 ```
 

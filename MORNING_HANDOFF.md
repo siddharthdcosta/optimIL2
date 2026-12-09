@@ -48,9 +48,9 @@ src/optimil2/model/
 scripts/model/
   smoke_test.py                  the nine checks
   train/{pre_lone_ions,pre_pairs,il_finetune,predictor}.py
-  evaluate.py                    losses, partner information, generation counts, partner recovery
+  (evaluate.py has since moved to scripts/evaluation/generation.py and denoising.py)
   sample.py                      salts as SMILES, optionally for a given cation or anion, optionally scored
-src/optimil2/evaluation.py       + score_salts: counts per 1,000 draws
+src/optimil2/evaluation/         generation.py (score_salts and more), denoising.py, report.py
 ```
 
 `config.py` and `data.py` are the two extra files beside `flow.py`.
@@ -113,13 +113,13 @@ python scripts/model/train/il_finetune.py --start pre_pairs
 python scripts/model/train/predictor.py
 
 # scores and samples
-python scripts/model/evaluate.py --name il_finetune --draws 1000
-python scripts/model/evaluate.py --name il_finetune --draws 1000 --tag rules --constrain --connect --valence
+python scripts/evaluation/generation.py --name il_finetune --draws 1000
+python scripts/evaluation/generation.py --name il_finetune --draws 1000 --tag rules --constrain --connect --valence
 python scripts/model/sample.py --name il_finetune --count 1000 --constrain --connect --valence --predictor predictor
 python scripts/model/sample.py --name il_finetune --count 100 --cation "CCCC[n+]1ccn(C)c1" --predictor predictor
 ```
 
-Checkpoints go to `data/model/<name>/` (`config.json`, `model.pt`, `log.jsonl`, `eval*.json`).
+Checkpoints go to `data/model/<name>/` (`config.json`, `model.pt`, `log.jsonl`, `eval/*.json`).
 Every `Config` field is a flag on every training script. The checkpoints of the runs in the
 results file are in `data/model/` on this machine (`lone_wt_pool_8x8`, `pairs_vector_big`,
 `il_vector_big` are the best line; `data/` is not in git).
