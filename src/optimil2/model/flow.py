@@ -51,18 +51,24 @@ Decisions:
   charge constraint masks atom classes that would leave the ion's total
   charge unreachable; it is off by default so that charge errors are
   measured, and it guarantees the total only, not valences.
-- The connection constraint is the same kind of rule for the commonest
-  failure, an ion that comes out in several pieces (`keep_whole`). It never
-  picks a bond the network did not propose while there is time left: it
-  only takes back "no bond" draws that cut an ion in two, so they are drawn
-  again once the network can see they are the last links. Off by default,
-  for the same reason.
+- The connection and valence constraints are the same kind of rule for the
+  two commonest failures: an ion that comes out in several pieces
+  (`keep_whole`) and an atom with more bonds than it can carry
+  (`keep_valence`). Both act on what one step drew, and both arise because
+  labels revealed in the same step are drawn independently. While an ion
+  has steps left they only take draws back, to be made again once the
+  network can see the result; they never choose a label themselves until
+  the last step. Off by default, for the same reason as the charge
+  constraint.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import torch
+from rdkit import Chem, rdBase
 from torch import Tensor, nn
 from torch.nn import functional as F
 
