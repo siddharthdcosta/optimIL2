@@ -4,7 +4,7 @@ import argparse
 
 from optimil2.data.process.pubchem import build_inventory
 from optimil2.data.process.filtration import LEVELS, filter_ions
-from optimil2.data.build.il_molecules import add_molecule_arguments, config_from_arguments
+from optimil2.data.build.il_molecules import IL_SOURCES, add_molecule_arguments, add_source_argument, config_from_arguments
 
 
 def main() -> None:
@@ -18,6 +18,7 @@ def main() -> None:
     parser.add_argument("--processes", type=int, default=0, help="worker processes (default: all cores but one)")
     parser.add_argument("--inventory-only", action="store_true", help="cache the inventory and stop before IL-dependent filters")
     add_molecule_arguments(parser)
+    add_source_argument(parser)  # the real ILs the rules are measured against
     args = parser.parse_args()
 
     build_inventory(processes=args.processes or None)
@@ -28,6 +29,7 @@ def main() -> None:
         similarity=args.similarity,
         keep_val_ions=args.keep_val_ions,
         config=config_from_arguments(args),
+        source=IL_SOURCES[args.source][0],
         processes=args.processes or None,
     )
     print(f"Saved to {folder}")

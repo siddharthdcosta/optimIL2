@@ -21,7 +21,7 @@ Expect roughly 1.8 GB of tensors and a few minutes of CPU at strictness 0.
 import argparse
 
 from optimil2.data.process.filtration import LEVELS
-from optimil2.data.build.il_molecules import add_molecule_arguments, config_from_arguments
+from optimil2.data.build.il_molecules import IL_SOURCES, add_molecule_arguments, add_source_argument, config_from_arguments
 from optimil2.data.build.ion_graphs import build_ion_graphs
 
 
@@ -38,6 +38,7 @@ def main() -> None:
                         help="graphs to decode back as a check; 0 checks all of them")
     parser.add_argument("--processes", type=int, default=0, help="worker processes (default: all cores but one)")
     add_molecule_arguments(parser)
+    add_source_argument(parser)  # must be the collection filter_ions.py was run against
     args = parser.parse_args()
 
     folder = build_ion_graphs(
@@ -47,6 +48,7 @@ def main() -> None:
         include_il_classes=not args.no_il_classes,
         verify_sample=args.verify_sample,
         config=config_from_arguments(args),
+        il_source=IL_SOURCES[args.source][0],
         processes=args.processes or None,
     )
     print(f"Saved to {folder}")

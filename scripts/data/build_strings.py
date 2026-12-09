@@ -3,6 +3,7 @@
 Usage:
     python scripts/data/build_strings.py
     python scripts/data/build_strings.py --l-max 160
+    python scripts/data/build_strings.py --source ilgen    # data/process/ILGen -> data/build/ILGen/strings/
 
 Needs data/process/IL/pairs.csv (run scripts/data/process_ils.py first). Writes
 data/build/IL/strings/: train.pt, val.pt, vocab.json, stats.json,
@@ -18,24 +19,26 @@ src/optimil2/data/build/il_strings.py.
 
 import argparse
 
-from optimil2.data.build.il_graphs import IL_GRAPHS_DIR
-from optimil2.data.build.il_molecules import add_molecule_arguments, config_from_arguments, same_molecules
+from optimil2.data.build.il_molecules import IL_SOURCES, add_molecule_arguments, add_source_argument, config_from_arguments, same_molecules
 from optimil2.data.build.il_strings import L_MAX, build_il_strings
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     add_molecule_arguments(parser)
+    add_source_argument(parser)
     parser.add_argument("--l-max", type=int, default=L_MAX, help="positions per string; the build fails if an IL is longer")
     args = parser.parse_args()
 
-    folder = build_il_strings(config_from_arguments(args), args.l_max)
+    pairs, build = IL_SOURCES[args.source]
+    graphs = build / "graphs"
+    folder = build_il_strings(config_from_arguments(args), args.l_max, pairs, build / "strings")
     print(f"Saved to {folder}")
-    if (IL_GRAPHS_DIR / "molecules.csv").exists():
-        if same_molecules(folder, IL_GRAPHS_DIR):
-            print(f"Same ILs, split and row order as {IL_GRAPHS_DIR.name}/")
+    if (graphs / "molecules.csv").exists():
+        if same_molecules(folder, graphs):
+            print(f"Same ILs, split and row order as {graphs.name}/")
         else:
-            print(f"WARNING: {IL_GRAPHS_DIR.name}/ holds different ILs or a different split. "
+            print(f"WARNING: {graphs.name}/ holds different ILs or a different split. "
                   "Rebuild both with the same options before comparing models.")
 
 

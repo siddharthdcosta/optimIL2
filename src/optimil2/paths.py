@@ -30,6 +30,12 @@ PROCESS_IL = PROCESS_DATA / "IL"
 IL_PAIRS = PROCESS_IL / "pairs.csv"
 BUILD_DATA = DATA / "build"
 
+# ILGen, an optional second collection of real ILs. Same stages, its own folders
+# (see optimil2.data.raw.ilgen for why it is kept apart). Never committed: no licence.
+RAW_ILGEN = RAW_DATA / "ILGen"
+PROCESS_ILGEN = PROCESS_DATA / "ILGen"
+ILGEN_PAIRS = PROCESS_ILGEN / "pairs.csv"
+
 # PubChem, the pretraining source.
 RAW_PUBCHEM = RAW_DATA / "pubchem"
 PROCESS_PUBCHEM = PROCESS_DATA / "pubchem"

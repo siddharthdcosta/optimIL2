@@ -70,10 +70,24 @@ from pathlib import Path
 from rdkit import Chem, RDLogger
 
 from optimil2.data.molgraph import BOND_TYPES, IL, Rejected, Vocab, decode_il, encode, read_il, skeleton_key
-from optimil2.paths import IL_PAIRS, ROOT
+from optimil2.paths import BUILD_DATA, IL_PAIRS, ILGEN_PAIRS, ROOT
 
 COLLECTED_ILS = IL_PAIRS
 SPLITS = ("train", "val")
+
+# The collections of real ILs a builder can read: name -> (pairs.csv, folder its builds go to).
+# "il" is the NIST and CEMP catalogue and the default everywhere. "ilgen" is the
+# larger, less documented ILGen collection (optimil2.data.raw.ilgen).
+IL_SOURCES = {
+    "il": (IL_PAIRS, BUILD_DATA / "IL"),
+    "ilgen": (ILGEN_PAIRS, BUILD_DATA / "ILGen"),
+}
+
+
+def add_source_argument(parser: argparse.ArgumentParser) -> None:
+    """Add --source, which picks one of IL_SOURCES."""
+    parser.add_argument("--source", choices=tuple(IL_SOURCES), default="il",
+                        help="which collection of real ILs to use (default: the NIST and CEMP catalogue)")
 
 
 @dataclass(frozen=True)
