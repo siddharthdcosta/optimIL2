@@ -51,6 +51,7 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=None, help="sampler steps (default: the checkpoint's, 64)")
     parser.add_argument("--guidance", type=float, default=1.0, help="partner-contrast guidance strength; 1 is off")
     parser.add_argument("--constrain", action="store_true", help="hard charge-budget rule in the sampler")
+    parser.add_argument("--connect", action="store_true", help="sampler rule that keeps every ion in one piece")
     parser.add_argument("--order", default="together", choices=["together", "cation_first", "anion_first"])
     parser.add_argument("--reveal", default="random", choices=["random", "certain"])
     parser.add_argument("--temperature", type=float, default=1.0)
@@ -72,6 +73,7 @@ def main() -> None:
             "steps": args.steps,
             "guidance": args.guidance,
             "constrain": args.constrain,
+            "connect": args.connect,
             "order": args.order,
             "reveal": args.reveal,
             "temperature": args.temperature,
