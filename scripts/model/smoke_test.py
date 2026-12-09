@@ -397,6 +397,8 @@ def check_sampler(context: dict) -> dict:
     for name, settings in {
         "guidance 2": {"guidance": 2.0},
         "charge constraint": {"constrain": True},
+        "connection constraint": {"connect": True},
+        "both constraints, cation first": {"constrain": True, "connect": True, "order": "cation_first"},
         "cation first": {"order": "cation_first"},
         "anion first": {"order": "anion_first"},
         "most certain first": {"reveal": "certain"},
@@ -404,6 +406,9 @@ def check_sampler(context: dict) -> dict:
     }.items():
         out[name] = draw(128, 1, **settings)
     assert not out["charge constraint"]["failures"]["cation"].get("charge"), "charge failure under the constraint"
+    for name in ("connection constraint", "both constraints, cation first"):
+        pieces = [out[name]["failures"][sign].get("pieces", 0) for sign in ("cation", "anion")]
+        assert not any(pieces), f"{name}: ions in pieces under the connection constraint: {pieces}"
 
     # One ion given, the other generated: the given ion must come back untouched.
     batch = salts.batch(torch.arange(len(salts), device=device))
