@@ -92,14 +92,16 @@ initialised to exactly 0; the projection it multiplies is **not**
 zero-initialised (both at zero ⇒ no gradient anywhere). Cross-block pair
 positions are excluded from losses, sampling and pair updates.
 
-**Size.** Backbone: 10 layers, 8 heads, atom width 256, pair width 128, 4×
-feed-forward. That is about 1M parameters per layer and about 10M in all
-(estimate; print the measured count once built). Heads: the adapter above in
-every layer plus the exchange comes to about 0.5M per sign (estimate). This
-is the starting size. If the timing run shows it is too slow, shrink in this
-order: pair width 128 → 96 (12 layers then keeps about the same count), then
-fewer layers. Every size is a config flag, and every comparison arm must use
-the same one.
+**Size.** Backbone: 10 layers, 8 heads, atom width 256, pair width 128. With
+the layer as built that is 7,127,671 parameters (measured, 34 atom classes).
+The earlier figure of about 10M was an estimate made before the layer
+existed; 14 layers would be about 10M (estimate). Heads: the adapter above in
+every layer plus the `vector` exchange is 925,956 parameters for the two
+signs together (measured). This is the starting size. If the timing run shows
+it is too slow, shrink in this order: pair width 128 → 96 (12 layers is then
+7,713,991 parameters, measured, and cheaper per step because the pair width
+dominates the cost), then fewer layers. Every size is a config flag, and
+every comparison arm must use the same one.
 
 **Loss.** Cross-entropy on withheld clean labels only. Per ion: normalise the
 atom term by its real atom count and the bond term by its unordered
