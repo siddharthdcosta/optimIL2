@@ -13,6 +13,7 @@ data/model/<name>/eval[_<tag>].json and prints it. What it reports:
     partner          nats per ion that the true partner is worth over a shuffled or hidden one (ion heads only)
     generated        counts per 1,000 draws: valid ions and salts, why the others failed, what is new
     held_out_found   generated ions and salts that are in the held-out ILs and not in training
+    recovery         with --recover N: given one ion of a held-out salt, how often the sampler returns the other
 
 Every model is asked for the same sizes: they are drawn from the training
 ILs' size histogram with the same seed, whatever the checkpoint was trained on.
@@ -33,7 +34,7 @@ from optimil2.evaluation import score_salts
 from optimil2.model.config import MODEL_DIR
 from optimil2.model.data import SizePrior, load_salts
 from optimil2.model.flow import IonPairFlow, generate
-from optimil2.model.train import fixed_batches, loss_by_time, partner_information, validate
+from optimil2.model.train import fixed_batches, loss_by_time, partner_information, partner_recovery, validate
 
 
 def il_pairs(split: str) -> set[tuple[str, str]]:
@@ -47,6 +48,8 @@ def main() -> None:
     parser.add_argument("--name", required=True, help="checkpoint folder under data/model/")
     parser.add_argument("--tag", default="", help="suffix of the output file, to keep several sampler settings apart")
     parser.add_argument("--draws", type=int, default=1000, help="salts to generate; 0 skips generation")
+    parser.add_argument("--recover", type=int, default=0, metavar="N",
+                        help="generate the partner of each held-out salt's ions N times; count the true ones")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--steps", type=int, default=None, help="sampler steps (default: the checkpoint's, 64)")
     parser.add_argument("--guidance", type=float, default=1.0, help="partner-contrast guidance strength; 1 is off")
@@ -69,17 +72,21 @@ def main() -> None:
         result["partner"] = partner_information(model, held_out)
         result["gates"] = model.heads.gates()
 
+    sampler = {
+        "steps": args.steps,
+        "guidance": args.guidance,
+        "constrain": args.constrain,
+        "connect": args.connect,
+        "valence": args.valence,
+        "order": args.order,
+        "reveal": args.reveal,
+        "temperature": args.temperature,
+    }
+    if args.recover:
+        settings = {name: value for name, value in sampler.items() if name != "order"}  # one ion is given
+        result["recovery"] = partner_recovery(model, held_out, repeats=args.recover, **settings)
+
     if args.draws:
-        sampler = {
-            "steps": args.steps,
-            "guidance": args.guidance,
-            "constrain": args.constrain,
-            "connect": args.connect,
-            "valence": args.valence,
-            "order": args.order,
-            "reveal": args.reveal,
-            "temperature": args.temperature,
-        }
         train_pairs, val_pairs = il_pairs("train"), il_pairs("val")
         seen: set[str] = set()
         ions_table = ION_GRAPHS_DIR / args.pretraining_ions / "ions.csv"
