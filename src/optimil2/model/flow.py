@@ -389,6 +389,44 @@ def spare_valence(bonds: Tensor, capacity: Tensor, orders: Tensor) -> Tensor:
     return capacity - orders[bonds].sum(-1)
 
 
+def keep_valence(
+    bonds: Tensor, before: Tensor, spare: Callable[[Tensor], Tensor], probabilities: Tensor, last: Tensor
+) -> Tensor:
+    """Take back the bonds that leave an atom carrying more than it can; returns the bonds.
+
+    Three fluorines revealed in the same step can each decide to bond to a
+    carbon that has room for one. `spare(bonds)` (M, N) is the room every
+    atom has left, negative when it is over its limit. Where a step leaves
+    an atom over, the bonds drawn on it in that step are hidden again and
+    drawn afresh later, when the network sees what the atom already
+    carries. An atom can also be over without a new bond: the charge
+    constraint can force a class on it that its earlier bonds do not fit
+    (the last hidden atom of a cation has to take the charge). Then all of
+    its bonds are hidden again. On an ion's last step (`last`, (M,)) bonds
+    are removed instead, this step's before earlier ones and the one the
+    network thought least likely first, until the atom fits.
+    """
+    hidden = probabilities.shape[-1]
+    width = bonds.shape[1]
+    drawn = (bonds > 0) & (bonds < hidden) & (before == hidden)
+    for mine in (drawn, bonds < hidden):  # this step's bonds; then, if the atom is still over, all of its bonds
+        over = spare(bonds) < 0
+        over = (over[:, :, None] | over[:, None, :]) & ~last[:, None, None]
+        bonds = bonds.masked_fill(mine & (bonds > 0) & over, hidden)
+
+    chance = probabilities.gather(-1, bonds.clamp(max=hidden - 1)[..., None])[..., 0]  # of the class each pair got
+    chance = chance + ~drawn  # earlier bonds go after this step's
+    while True:
+        over = spare(bonds) < 0
+        excess = (bonds > 0) & (bonds < hidden) & (over[:, :, None] | over[:, None, :]) & last[:, None, None]
+        rows = excess.flatten(1).any(1).nonzero()[:, 0]
+        if len(rows) == 0:
+            return bonds
+        pair = chance[rows].masked_fill(~excess[rows], 3.0).flatten(1).argmin(1)
+        first, second = pair // width, pair % width
+        bonds[rows, first, second] = bonds[rows, second, first] = 0
+
+
 def keep_whole(bonds: Tensor, before: Tensor, mask: Tensor, probabilities: Tensor, last: Tensor) -> Tensor:
     """Take back what a sampler step did that leaves an ion unable to end up in one piece; returns the bonds.
 
