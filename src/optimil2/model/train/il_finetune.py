@@ -31,8 +31,12 @@ from optimil2.model.data import SizePrior, epoch, join, load_salts
 from optimil2.model.flow import IonPairFlow
 from optimil2.model.train import fit, fixed_batches
 
+# The backbone trains, at a peak rate of 3e-4 (the heads at ten times that). Measured validation loss
+# on held-out ILs (docs/model_results.md): 0.5845 with the backbone frozen at 1e-5, which was the first
+# plan; 0.5625 frozen at 1e-4; 0.5500 training at 1e-4; 0.5467 training at 3e-4.
 DEFAULTS = {
-    "lr": 1e-5,
+    "lr": 3e-4,
+    "freeze_backbone": False,
     "steps": 6_000,
     "batch_size": 128,
     "eval_every": 250,
@@ -45,11 +49,10 @@ DEFAULTS = {
 def train(out: Path, start: Path | None, data: Path = IL_GRAPHS_DIR, device: str = "cuda", **settings) -> dict:
     """Train on the real IL pairs, from the checkpoint folder `start` or from scratch, into `out`.
 
-    `data` is the IL graph build. `settings` override Config fields. From
-    scratch the backbone trains unless told otherwise: there is nothing
-    pretrained to protect by freezing it.
+    `data` is the IL graph build. `settings` override DEFAULTS and the
+    settings of the checkpoint.
     """
-    settings = {**DEFAULTS, **({"freeze_backbone": False} if start is None else {}), **settings}
+    settings = {**DEFAULTS, **settings}
     if start is None:
         model = IonPairFlow(Config.for_vocab(Vocab.load(data / "vocab.json"), **settings)).to(device)
     else:
