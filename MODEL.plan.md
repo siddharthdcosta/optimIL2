@@ -3,12 +3,18 @@
 Written 2026-12-08 for an autonomous agent working overnight. The human starts
 training in the morning. Deadline: Dec 10, 11:59 pm Pacific (CS224W project).
 
+Revised later on 2026-12-08 by the human: the model size (about 10M backbone,
+about 0.5M per-sign heads), when the backbone freezes (only for IL
+fine-tuning) and the pretraining set (most of the PubChem pool). Where these
+differ from `docs/context_dump.md` or the research plan, this file wins.
+
 ## This session
 
 - Agent works on branch `feature/model-initial` (create from `main`).
 - Commit at high granularity: one commit per function.
-- Build the barebones model first, using the frozen-backbone version with
-  anion/cation-specific heads.
+- Build the barebones model first: one shared backbone with
+  anion/cation-specific heads. The backbone trains through both pretraining
+  phases and is frozen only for IL fine-tuning.
 - Main model structure to land first:
 
 ```
@@ -70,7 +76,7 @@ derivable from the current noisy state; no slot indices, no clock inputs
 (default; see future work).
 
 **ion_heads.** Two things, per sign, per layer: (1) an adapter MLP
-(128→16→128) on the block's atom vectors with a **zero-initialised output
+(256→64→256) on the block's atom vectors with a **zero-initialised output
 layer** — a no-op at init; (2) the gated cross-attention between ions, in the
 **last two layers only**, placed **after** the atom feed-forward (and after
 the adapter) and **before** the pair update reads the atom vectors — bond
@@ -84,9 +90,16 @@ direction; `none` passes a learned constant (the null-partner control, same
 shapes). Gate: one scalar per direction per layer, `tanh(g)` with `g`
 initialised to exactly 0; the projection it multiplies is **not**
 zero-initialised (both at zero ⇒ no gradient anywhere). Cross-block pair
-positions are excluded from losses, sampling and pair updates. Backbone size:
-4 layers, 4 heads, width 128, edge width 32 (687,755 params on the pilot
-vocabulary, measured); flags exist for 8/8 but every arm must match.
+positions are excluded from losses, sampling and pair updates.
+
+**Size.** Backbone: 10 layers, 8 heads, atom width 256, pair width 128, 4×
+feed-forward. That is about 1M parameters per layer and about 10M in all
+(estimate; print the measured count once built). Heads: the adapter above in
+every layer plus the exchange comes to about 0.5M per sign (estimate). This
+is the starting size. If the timing run shows it is too slow, shrink in this
+order: pair width 128 → 96 (12 layers then keeps about the same count), then
+fewer layers. Every size is a config flag, and every comparison arm must use
+the same one.
 
 **Loss.** Cross-entropy on withheld clean labels only. Per ion: normalise the
 atom term by its real atom count and the bond term by its unordered
@@ -114,15 +127,15 @@ comparison arms see identical batches and masks.
 
 | Phase | Data | Notes |
 |---|---|---|
-| `pre_lone_ions` | PubChem-pool ions, 50–100k per sign, signs sampled 50:50 | partner absent throughout; ~10 h (plan's untimed estimate); excludes the 21 held-out cations that appear verbatim in the pool (leak) |
-| `pre_pairs` | fixed 25–50k PubChem-salt subset, stratified so non-halides are seen | both ions present, independent per-ion levels |
-| `il_finetune` | the 6,107 catalogue training pairs | interleave some lone ions to limit forgetting; independent levels + endpoint snaps |
+| `pre_lone_ions` | PubChem-pool ions, as much of the pool as the timing run allows (a 10M backbone wants most of the ~1.2M ions, not 50–100k per sign), signs sampled 50:50 | trains the backbone; partner absent throughout; untimed, so time 500 steps first; excludes the 21 held-out cations that appear verbatim in the pool (leak) |
+| `pre_pairs` | fixed 25–50k PubChem-salt subset, stratified so non-halides are seen | trains the backbone and the ion_heads; both ions present, independent per-ion levels |
+| `il_finetune` | the 6,107 catalogue training pairs | backbone frozen, only the ion_heads train; interleave some lone ions to limit forgetting; independent levels + endpoint snaps |
 | `predictor` | measured melting-point salts only | separate scorer (pilot: ExtraTrees on fingerprints + descriptors, 33.6–35.6 K MAE); generation itself never sees melting point |
 
 Learning rates (estimates; the plan sets none): ≈1e-4 / 3e-5 / 1e-5 across
 the three generator phases, warmup ~500 steps, cosine decay; ion_heads
-modules train at 10× the backbone LR; stop each phase on validation masked
-loss. Build order in this session: model + smoke tests first, then the train
+modules train at 10× those rates. In `il_finetune` the backbone is frozen, so
+only the ion_heads train there. Stop each phase on validation masked loss. Build order in this session: model + smoke tests first, then the train
 stages, then minimal eval entry points.
 
 ## Data reality check (do this first)
@@ -166,8 +179,8 @@ stages, then minimal eval entry points.
 
 - Exchange width ladder: no exchange / one pooled vector per ion / four
   pooled vectors / all-atom cross-attention.
-- Backbone variant comparison: frozen backbone + ion-specific heads vs
-  shared backbone fine-tuned on pairs.
+- Backbone variant comparison: frozen only for IL fine-tuning (the default)
+  vs frozen from the pair stage on vs never frozen.
 - Spanning-tree edge feature: on vs zeroed input channel.
 - Per-ion clock (noise-level) inputs: on vs off.
 - Partner-contrast guidance at sampling: guidance-strength sweep.
@@ -176,7 +189,9 @@ stages, then minimal eval entry points.
   purge commit).
 - Pairing readout from the trained network's ion vectors, plus an optional
   contrastive auxiliary loss.
-- Backbone size: 4 layers / 4 heads vs 8 layers / 8 heads.
+- Backbone size: the 10M default vs smaller (for example the research
+  plan's 4 layers at widths 128/32: 687,755 params, measured on the pilot
+  vocabulary).
 
 ## Context for the agent
 
