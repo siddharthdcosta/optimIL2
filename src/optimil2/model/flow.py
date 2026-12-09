@@ -51,6 +51,12 @@ Decisions:
   charge constraint masks atom classes that would leave the ion's total
   charge unreachable; it is off by default so that charge errors are
   measured, and it guarantees the total only, not valences.
+- The connection constraint is the same kind of rule for the commonest
+  failure, an ion that comes out in several pieces (`keep_whole`). It never
+  picks a bond the network did not propose while there is time left: it
+  only takes back "no bond" draws that cut an ion in two, so they are drawn
+  again once the network can see they are the last links. Off by default,
+  for the same reason.
 """
 
 from dataclasses import dataclass
@@ -63,7 +69,7 @@ from torch.nn import functional as F
 from optimil2.data.molgraph import encode, read_ion
 from optimil2.model.config import Config, load_checkpoint
 from optimil2.model.data import PAD, Batch, SizePrior, State, blank, read_out
-from optimil2.model.modules.backbone import Backbone
+from optimil2.model.modules.backbone import Backbone, connected
 from optimil2.model.modules.ion_heads import IonHeads
 
 # Streams of keyed randomness, so that no two decisions share a draw.
@@ -322,6 +328,40 @@ def most_certain(
     return chosen[:, :width], chosen[:, width:].view(count, width, width)
 
 
+def keep_whole(bonds: Tensor, before: Tensor, mask: Tensor, probabilities: Tensor, last: Tensor) -> Tensor:
+    """Take back what a sampler step did that leaves an ion unable to end up in one piece; returns the bonds.
+
+    `bonds` (M, N, N) is the state after the step and `before` the state
+    before it. An ion can still become one molecule as long as its atoms
+    are connected by revealed bonds and still-hidden pairs taken together.
+    Where the pairs this step revealed as "no bond" broke that, the ones
+    lying between the pieces are hidden again. They get another draw in a
+    later step, when the network is told they are the last possible links.
+
+    An ion on its last step (`last`, (M,)) has no later step. Its pieces are
+    joined one bond at a time, at the pair between two pieces that the
+    network gave the highest chance of being bonded (`probabilities`
+    (M, N, N, bond classes)), with that pair's likeliest bond order.
+    """
+    hidden = probabilities.shape[-1]  # MASK follows the bond classes, so `bonds > 0` is "bonded or undecided"
+    width = mask.shape[1]
+    real = mask[:, :, None] & mask[:, None, :] & ~torch.eye(width, dtype=torch.bool, device=mask.device)
+    apart = real & ~connected((bonds > 0) & real)
+    again = apart & (bonds == 0) & (before == hidden) & ~last[:, None, None]
+    bonds = bonds.masked_fill(again, hidden)
+
+    chance = 1 - probabilities[..., 0]
+    order = probabilities[..., 1:].argmax(-1) + 1
+    while True:
+        apart = real & ~connected((bonds > 0) & real) & last[:, None, None]
+        rows = apart.flatten(1).any(1).nonzero()[:, 0]
+        if len(rows) == 0:
+            return bonds
+        pair = chance[rows].masked_fill(~apart[rows], -1.0).flatten(1).argmax(1)
+        first, second = pair // width, pair % width
+        bonds[rows, first, second] = bonds[rows, second, first] = order[rows, first, second]
+
+
 @torch.no_grad()
 def sample(
     model: IonPairFlow,
@@ -330,6 +370,7 @@ def sample(
     steps: int | None = None,
     guidance: float = 1.0,
     constrain: bool | None = None,
+    connect: bool | None = None,
     order: str = "together",
     reveal: str = "random",
     temperature: float = 1.0,
@@ -345,13 +386,16 @@ def sample(
     `reveal` is "random" (every hidden label has the same chance each step,
     the rule the flow is derived from) or "certain" (the same number of
     labels, the most certain first; see `most_certain`). `temperature` below
-    1 sharpens the predictions that labels are drawn from.
+    1 sharpens the predictions that labels are drawn from. `constrain` and
+    `connect` turn on the charge and the connection constraint; None takes
+    the checkpoint's setting.
     """
     if reveal not in ("random", "certain"):
         raise ValueError(f"reveal must be 'random' or 'certain', got {reveal!r}")
     config = model.config
     steps = steps or config.sample_steps
     constrain = config.charge_constraint if constrain is None else constrain
+    connect = config.connect_constraint if connect is None else connect
     table = reachable_charges(config) if constrain else None
     device = start.size.device
     fixed = torch.zeros(len(start), dtype=torch.bool, device=device) if fixed is None else fixed
@@ -390,6 +434,8 @@ def sample(
             bonds[reveal_bond] = torch.multinomial(bond_probabilities[reveal_bond], 1, generator=generator)[:, 0]
             lower = reveal_bond.transpose(1, 2)
             bonds[lower] = bonds.transpose(1, 2)[lower]  # one draw per unordered pair, mirrored
+            if connect:
+                bonds = keep_whole(bonds, state.bonds, mask, bond_probabilities, active & (local >= steps - 1))
         state = State(atoms, bonds, state.size, state.sign, state.partner, state.time)
     return state.atoms, state.bonds
 
@@ -401,7 +447,7 @@ def generate(
 
     Sizes come from `prior` and depend on `seed` alone, so two models
     sampled with the same seed are asked for the same sizes. `sampler` is
-    passed to `sample` (steps, guidance, constrain, order, reveal,
+    passed to `sample` (steps, guidance, constrain, connect, order, reveal,
     temperature). The result is what evaluation.score_salts counts.
     """
     device = next(model.parameters()).device

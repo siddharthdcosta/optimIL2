@@ -71,6 +71,7 @@ class Config:
     edge_loss_weight: float = 1.0  # bond term against atom term, each already normalised per ion
     sample_steps: int = 64
     charge_constraint: bool = False  # hard charge-budget rule in the sampler; off unless charge failures dominate
+    connect_constraint: bool = False  # sampler rule that keeps every ion in one piece (flow.keep_whole)
 
     # ---- training ----
     seed: int = 0
