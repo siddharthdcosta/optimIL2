@@ -5,8 +5,8 @@ Usage:
     python scripts/evaluation/generation.py --name il_finetune --source ilgen --tag rules --constrain --connect --valence
     python scripts/evaluation/generation.py --name il_finetune --source ilgen --recover 8
 
-Needs the checkpoint data/model/<name>_<key>/ and the graph build of the real ILs
-it was trained for (--source). Writes data/model/<name>_<key>/eval/generation[_<tag>].json
+Needs the checkpoint data/runs/<name>_<key>/ and the graph build of the real ILs
+it was trained for (--source). Writes data/runs/<name>_<key>/eval/generation[_<tag>].json
 and prints it. What it reports is described in optimil2.evaluation.generation.
 
 Use the same --draws, --seed and sampler flags for every checkpoint that is
@@ -30,9 +30,9 @@ from optimil2.model.flow import open_checkpoint
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--name", required=True, help="name of the run, or its full folder name under data/model/ if several runs share the name")
+    parser.add_argument("--name", required=True, help="name of the run, or its full folder name under data/runs/ if several runs share the name")
     parser.add_argument("--tag", default="", help="suffix of the report file, to keep several sampler settings apart")
-    parser.add_argument("--draws", type=int, default=1000, help="salts to generate; invalid ones count")
+    parser.add_argument("--draws", type=int, default=5000, help="salts to generate; invalid ones count")
     parser.add_argument("--recover", type=int, default=0, metavar="N",
                         help="also generate the partner of each held-out salt's ions N times and count the true ones")
     parser.add_argument("--pretraining-ions", default="broad", help="PubChem ion build whose ions count as seen; '' for none")

@@ -222,7 +222,7 @@ def evaluate_generation(
     training: Salts,
     train: set[Pair],
     held_out: set[Pair],
-    draws: int = 1000,
+    draws: int = 5000,
     seed: int = 0,
     seen_ions: set[str] | None = None,
     **sampler,

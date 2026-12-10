@@ -57,7 +57,7 @@ drawn sizes and reveals a few labels per step.
 
 | File | What it holds |
 |---|---|
-| `config.py` | the one `Config` every part reads, and checkpoints under `data/model/<name>_<key>/` |
+| `config.py` | the one `Config` every part reads, and checkpoints under `data/runs/<name>_<key>/` |
 | `data.py` | ions as padded blocks, salts as pairs of rows, batching, the size prior, decoding |
 | `flow.py` | masking, the loss, the sampler (guidance; optional charge, connection and valence rules), `generate` |
 | `modules/backbone.py` | the shared graph transformer; block-diagonal attention, no positional input |
@@ -80,7 +80,7 @@ python scripts/model/sample.py --name il_finetune --count 100 # salts as SMILES,
 python scripts/model/sample.py --name il_finetune --count 100 --constrain --connect --valence  # with the sampler rules
 ```
 
-Each training run writes to its own folder, `data/model/<name>_<key>/`. The key
+Each training run writes to its own folder, `data/runs/<name>_<key>/`. The key
 is a hash of the run's whole configuration, its data and the run it started
 from, so any change of architecture or setting gets a new folder and the same
 run repeated replaces itself. The folder holds `run.json` (phase, data, parent
@@ -106,7 +106,7 @@ the ILGen collection, as the Sherlock data is.
 
 | Script | Module | What it reports |
 |---|---|---|
-| `generation.py` | `evaluation/generation.py` | From 1,000 draws from nothing, invalid ones included: valid cations, anions and pairs; failures by reason (`valence`, `pieces`, `charge`, `radical`); distinct cations, anions and pairs among the valid pairs; each distinct pair as a training pair, a new pairing, a new cation only, a new anion only or both new; similarity of the new ions to their nearest training ion, beside the same for the real held-out ions. `--recover N` adds how often the true partner of a held-out ion is returned. |
+| `generation.py` | `evaluation/generation.py` | From 5,000 draws from nothing, invalid ones included: valid cations, anions and pairs; failures by reason (`valence`, `pieces`, `charge`, `radical`); distinct cations, anions and pairs among the valid pairs; each distinct pair as a training pair, a new pairing, a new cation only, a new anion only or both new; similarity of the new ions to their nearest training ion, beside the same for the real held-out ions. `--recover N` adds how often the true partner of a held-out ion is returned. |
 | `denoising.py` | `evaluation/denoising.py` | On the held-out ILs, with 25%, 50% and 75% of one ion hidden and its partner in view: atom and bond cross-entropy, bond precision, recall and F1, bond type accuracy, and the benefit of the true partner over a substitute of the same sign and size. Also the validation loss and the loss by time. |
 
 Compare checkpoints at the same `--draws`, `--seed` and sampler flags: they are
