@@ -45,6 +45,6 @@ Every figure in `figures/` follows this style. `theme.py` implements it: call
 ## Layout of this folder
 
 - `theme.py`: the style as code.
-- `figN_<name>.py`: one script per figure. Each computes its numbers from the data volume, saves them to `data/`, and draws from that file, so a figure can be redrawn with `--plot-only` without the data volume.
-- `data/`: the small JSON file behind each figure.
-- `out/`: the drawn figures, one PDF per script.
+- `data/make_figures.py`: the one script for the data figures. It computes their numbers from the data volume, saves them to `data/numbers.json`, and draws from that file, so every figure can be redrawn with `--plot-only` without the data volume. `--figures` picks which to draw, `--format png` and `--transparent` change the file type and background.
+- `data/`: that script and the JSON file of numbers behind its figures.
+- `out/`: the drawn figures.
