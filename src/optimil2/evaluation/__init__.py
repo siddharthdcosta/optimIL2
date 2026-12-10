@@ -8,7 +8,7 @@
     report.py       where a report is saved
 
 `scripts/evaluation/` mirrors the first two: one script each, one JSON report
-each under data/model/<name>/eval/.
+each under data/runs/<name>/eval/.
 
 What stays elsewhere, on purpose:
 - `model.train.validate` is the loss the training loop stops on. It is

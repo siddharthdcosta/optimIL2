@@ -5,8 +5,8 @@ Usage:
     python scripts/evaluation/denoising.py --name pre_lone_ions --source ilgen
     python scripts/evaluation/denoising.py --name il_finetune --source ilgen --hidden 0.5 0.9 --draws 8
 
-Needs the checkpoint data/model/<name>_<key>/ and the graph build of the real ILs
-it was trained for (--source). Writes data/model/<name>_<key>/eval/denoising[_<tag>].json
+Needs the checkpoint data/runs/<name>_<key>/ and the graph build of the real ILs
+it was trained for (--source). Writes data/runs/<name>_<key>/eval/denoising[_<tag>].json
 and prints it:
 
     val        the validation loss of training, on the held-out ILs, per sign
@@ -34,7 +34,7 @@ from optimil2.model.train import fixed_batches, validate
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--name", required=True, help="name of the run, or its full folder name under data/model/ if several runs share the name")
+    parser.add_argument("--name", required=True, help="name of the run, or its full folder name under data/runs/ if several runs share the name")
     parser.add_argument("--tag", default="", help="suffix of the report file, to keep several settings apart")
     parser.add_argument("--hidden", type=float, nargs="+", default=[0.25, 0.5, 0.75], metavar="SHARE",
                         help="shares of the target ion's labels to hide")

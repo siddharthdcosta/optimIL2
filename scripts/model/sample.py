@@ -5,9 +5,9 @@ Usage:
     python scripts/model/sample.py --name il_finetune --count 100 --cation "CCCC[n+]1ccn(C)c1"
     python scripts/model/sample.py --name il_finetune --count 100 --anion "F[B-](F)(F)F" --predictor predictor
 
-Needs the checkpoint data/model/<name>_<key>/ and data/build/IL/graphs/ (for the
+Needs the checkpoint data/runs/<name>_<key>/ and data/build/IL/graphs/ (for the
 size histogram and to mark salts that are in the training set). Writes
-data/model/<name>_<key>/samples.csv, or --out: one row per draw with the two ions
+data/runs/<name>_<key>/samples.csv, or --out: one row per draw with the two ions
 as SMILES, why a draw failed if it did, whether the salt is a training salt
 and, with --predictor, its predicted melting temperature in kelvin and the
 spread of the ensemble. Invalid draws are kept in the file: nothing is
@@ -32,13 +32,13 @@ from optimil2.model.train import predictor
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--name", required=True, help="name of the run, or its full folder name under data/model/ if several runs share the name")
+    parser.add_argument("--name", required=True, help="name of the run, or its full folder name under data/runs/ if several runs share the name")
     parser.add_argument("--count", type=int, default=100, help="salts to draw")
     given = parser.add_mutually_exclusive_group()
     given.add_argument("--cation", help="SMILES of a cation to keep; only anions are generated")
     given.add_argument("--anion", help="SMILES of an anion to keep; only cations are generated")
     parser.add_argument("--predictor", help="run of the melting-point scorer, e.g. predictor")
-    parser.add_argument("--out", type=Path, help="CSV to write (default: data/model/<name>_<key>/samples.csv)")
+    parser.add_argument("--out", type=Path, help="CSV to write (default: data/runs/<name>_<key>/samples.csv)")
     add_source_argument(parser)
     add_sampler_flags(parser)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")

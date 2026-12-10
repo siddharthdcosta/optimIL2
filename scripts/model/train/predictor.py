@@ -5,7 +5,7 @@ Usage:
     python scripts/model/train/predictor.py --name predictor_wide --hidden 512 --members 16
 
 Needs data/process/IL/pairs.csv and data/build/IL/graphs/ (scripts/run/build_data.py).
-Writes data/model/<name>_<key>/: model.pt and result.json (held-out errors in kelvin,
+Writes data/runs/<name>_<key>/: model.pt and result.json (held-out errors in kelvin,
 beside the error of always predicting the training median).
 """
 
@@ -21,7 +21,7 @@ from optimil2.model.train import predictor
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--name", default="predictor", help="name of the run; it is written to data/model/<name>_<key>/")
+    parser.add_argument("--name", default="predictor", help="name of the run; it is written to data/runs/<name>_<key>/")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     add_source_argument(parser)
     for name, default in predictor.DEFAULTS.items():

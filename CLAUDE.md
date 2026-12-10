@@ -38,7 +38,7 @@ The project itself is installed as an editable package (`optimil2`), so `import 
   - `scripts/data/`: download and process datasets.
   - `scripts/model/`: smoke-test, train (`train/<phase>.py`) and sample the model.
   - `scripts/evaluation/`: one script per module of `optimil2.evaluation` (`generation.py`, `denoising.py`). Each writes `eval/<kind>.json` into the run's folder.
-- Runs: every training run gets its own folder `data/model/<name>_<key>/`, where the key is a hash of its whole configuration, its data and the run it started from (`model/config.py`: `start_run`, `find_run`). It holds `run.json`, `config.json`, `model.pt`, `log.jsonl`, `result.json` and `eval/`. Scripts take a run by its name, or by its full folder name when several runs share the name.
+- Runs: every training run gets its own folder `data/runs/<name>_<key>/`, where the key is a hash of its whole configuration, its data and the run it started from (`model/config.py`: `start_run`, `find_run`). It holds `run.json`, `config.json`, `model.pt`, `log.jsonl`, `result.json` and `eval/`. Scripts take a run by its name, or by its full folder name when several runs share the name.
 - `data/`: data files only, never code. Gitignored; recreate it by running `scripts/data/`.
 - `repos/`: cloned external repos (e.g. FlowMol). Gitignored.
   - Clone them with `python scripts/run/setup.py --with-flowmol`.

@@ -5,12 +5,12 @@ enough to rebuild a model, continue training it in the next phase, or sample
 from it. Phases chain through checkpoints: lone ions, then PubChem salt
 pairs, then the real ILs, each starting from the folder the last one wrote.
 
-    data/model/<name>_<key>/run.json      what the run is: phase, data, the run it started from, code version
-    data/model/<name>_<key>/config.json   the Config, readable without torch
-    data/model/<name>_<key>/model.pt      weights, plus what the phase recorded (step, losses, size prior)
-    data/model/<name>_<key>/log.jsonl     one line per validation, written as training runs
-    data/model/<name>_<key>/result.json   the last line of the log and the best validation loss
-    data/model/<name>_<key>/eval/         reports of optimil2.evaluation
+    data/runs/<name>_<key>/run.json      what the run is: phase, data, the run it started from, code version
+    data/runs/<name>_<key>/config.json   the Config, readable without torch
+    data/runs/<name>_<key>/model.pt      weights, plus what the phase recorded (step, losses, size prior)
+    data/runs/<name>_<key>/log.jsonl     one line per validation, written as training runs
+    data/runs/<name>_<key>/result.json   the last line of the log and the best validation loss
+    data/runs/<name>_<key>/eval/         reports of optimil2.evaluation
 
 Decisions:
 - A run's folder is the name it was given plus a key: the first 8 hex digits
@@ -51,7 +51,7 @@ import torch
 from optimil2.data.molgraph import AtomClass, Vocab
 from optimil2.paths import DATA, ROOT
 
-MODEL_DIR = DATA / "model"
+MODEL_DIR = DATA / "runs"
 EXCHANGES = ("none", "vector", "four", "atoms")
 VOCABULARY = ("atom_symbols", "atom_charges", "bond_names")  # Config fields that come from the data, not from flags
 
@@ -203,11 +203,19 @@ def start_run(base: Path, config: "Config | dict", **identity) -> Path:
 
 
 def find_run(name: str) -> Path:
-    """The folder of the run called `name`: its full folder name, or its name alone when one run has it."""
+    """The folder of the run called `name`: its full folder name, or its name alone when one run has it.
+
+    Only runs that saved a checkpoint count for a name, so a run that crashed
+    before its first validation does not stand in the way of its rerun.
+    """
     exact = MODEL_DIR / name
     if exact.is_dir():
         return exact
-    found = sorted(path for path in MODEL_DIR.glob(f"{name}_*") if path.is_dir() and len(path.name) == len(name) + 9)
+    found = sorted(
+        path
+        for path in MODEL_DIR.glob(f"{name}_*")
+        if len(path.name) == len(name) + 9 and (path / "model.pt").is_file()
+    )
     if len(found) == 1:
         return found[0]
     if not found:

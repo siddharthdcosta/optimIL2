@@ -6,7 +6,7 @@ Usage:
     python scripts/model/train/il_finetune.py --scratch --name il_only --lr 1e-4
 
 Needs data/build/IL/graphs/ (scripts/run/build_data.py) and, unless
---scratch, a checkpoint to continue. Writes data/model/<name>_<key>/.
+--scratch, a checkpoint to continue. Writes data/runs/<name>_<key>/.
 Next: scripts/evaluation/generation.py and scripts/evaluation/denoising.py --name <name>.
 """
 
@@ -24,7 +24,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--start", default="pre_pairs", help="run to continue: its name, or its full folder name if several runs share it")
     parser.add_argument("--scratch", action="store_true", help="start from nothing: the IL-only control")
-    parser.add_argument("--name", default="il_finetune", help="name of the run; it is written to data/model/<name>_<key>/")
+    parser.add_argument("--name", default="il_finetune", help="name of the run; it is written to data/runs/<name>_<key>/")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     add_source_argument(parser)
     add_flags(parser)
