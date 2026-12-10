@@ -32,6 +32,17 @@ ILGen is an optional second collection of real ILs: about 7,200 pairs as bare SM
 
 For a shorter run, use `get_ils.py --limit 2` and `process_ils.py --preview 2`. This reads the complete CEMP experimental exports and two NIST datasets per system size. Its output data root is `$OPTIMIL2_DATA/previews/nist_2`. To run the IL builders on that preview, point `OPTIMIL2_DATA` there.
 
+### Handing data to someone else
+
+What is slow to recompute, or cannot be rebuilt identically because PubChem changes its dump, can be packed and unpacked instead of built:
+
+```bash
+python scripts/run/export_data.py --to /path/to/export     # on the machine that has the data
+python scripts/run/import_data.py --from /path/to/export   # on the other machine, after transferring the folder
+```
+
+The export writes one archive per part and a `manifest.json` with their checksums. The parts are `runs` (every trained run: weights, logs, evaluations), `ilgen` (the ILGen collection as downloaded, processed and built), `pubchem` (the dump, the inventory, the filtered sets and the ion graphs) and `il` (the NIST and CEMP catalogue; not in the default). `--parts` picks among them on either side. The import checks every archive first and unpacks into the data folder, `data/` or `OPTIMIL2_DATA`, where the code reads it; it stops if a run or data folder is already there unless `--replace` is given. The archives hold ILGen structures, which have no licence: share them directly, never through a public link.
+
 ## Sherlock
 
 The Sherlock checkout keeps its Slurm scripts in a local `jobs/` directory. Submit from the root of that checkout. The jobs load the tested Python, Java and X11 modules, use a shared venv and store datasets on scratch by default. Jobs 01 and 02 run independently. Job 03 uses both results.
