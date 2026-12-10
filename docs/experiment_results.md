@@ -1,0 +1,211 @@
+# Results of the article experiments
+
+Results of the runs planned in `docs/experiments.md`, measured on Sherlock on
+2026-12-09 and 2026-12-10. Every number comes from the JSON files in the run
+folders `data/runs/<name>_<key>/` (`result.json`, `eval/generation.json`,
+`eval/denoising.json`). `docs/model_results.md` holds the earlier pilot runs on
+the NIST and CEMP ILs, which are not comparable.
+
+Values written `a ± b` are the mean and the standard deviation over three
+seeds (0, 1, 2). The seed changes from the pair stage on.
+
+## What was run
+
+| Variant | What crosses between the ions | Trained head parameters |
+|---|---|---|
+| A | nothing | 399,620 |
+| B | the partner's super node, added to every atom | 399,620 |
+| C | every atom attends over the partner's atoms | 268,932 |
+| D | as B, without the spanning-tree feature from pretraining on | 399,620 |
+
+All 26 jobs completed: 2 single-ion pretraining runs (`ions` for A–C,
+`ions_notree` for D; 60,000 steps, 12.5 h and 11.2 h on a 32 GB V100), 12 pair
+runs on the 200,737 filtered PubChem salts (20,000 steps; 0.4 to 4.1 h
+depending on the GPU), and 12 runs on the ILGen ILs with the backbone frozen
+(6,000 steps), each followed by both evaluations.
+
+Data: 6,041 ILGen training salts and 798 held-out salts. The held-out salts
+contain 278 cations and 51 anions that no training salt has.
+
+## Validation loss
+
+Lower is better. The pair-stage loss is on PubChem salts whose cations were
+held out; the IL-stage loss is on the 798 held-out ILs.
+
+| Variant | Pair stage | IL stage |
+|---|---|---|
+| A | 0.5603 ± 0.0004 | 0.5454 ± 0.0003 |
+| B | 0.5404 ± 0.0007 | 0.5335 ± 0.0003 |
+| C | 0.5518 ± 0.0012 | 0.5646 ± 0.0024 |
+| D | 0.5376 ± 0.0006 | 0.5301 ± 0.0008 |
+
+The single-ion backbones reached 0.6112 (`ions`) and 0.6095 (`ions_notree`).
+
+- B is 0.012 below A on the ILs: about 2%, and 40 times the spread between seeds.
+- C is better than A on PubChem salts and worse than A on the ILs.
+- D is 0.003 below B. Removing the tree feature did not hurt.
+
+## Experiment 2: filling in a partly hidden ion of a held-out IL
+
+One ion of each held-out salt has 25%, 50% or 75% of its labels hidden; the
+partner is in view. Atom cross-entropy is in nats per hidden atom label. Bond
+F1 counts a hidden pair of atoms as positive when it holds a bond.
+
+### Cations
+
+| Variant | Atom CE, 25% | Atom CE, 50% | Atom CE, 75% | Bond F1, 25% | Bond F1, 50% | Bond F1, 75% |
+|---|---|---|---|---|---|---|
+| A | 0.210 ± 0.001 | 0.421 ± 0.001 | 0.613 ± 0.000 | 0.693 ± 0.001 | 0.310 ± 0.004 | 0.041 ± 0.001 |
+| B | 0.203 ± 0.001 | 0.410 ± 0.002 | 0.597 ± 0.000 | 0.692 ± 0.002 | 0.314 ± 0.002 | 0.048 ± 0.002 |
+| C | 0.236 ± 0.001 | 0.442 ± 0.003 | 0.612 ± 0.002 | 0.636 ± 0.005 | 0.256 ± 0.005 | 0.028 ± 0.004 |
+| D | 0.202 ± 0.002 | 0.406 ± 0.002 | 0.595 ± 0.001 | 0.694 ± 0.003 | 0.312 ± 0.003 | 0.045 ± 0.003 |
+
+### Anions
+
+| Variant | Atom CE, 25% | Atom CE, 50% | Atom CE, 75% | Bond F1, 25% | Bond F1, 50% | Bond F1, 75% |
+|---|---|---|---|---|---|---|
+| A | 0.154 ± 0.001 | 0.438 ± 0.003 | 0.939 ± 0.001 | 0.888 ± 0.001 | 0.645 ± 0.002 | 0.268 ± 0.001 |
+| B | 0.150 ± 0.003 | 0.429 ± 0.002 | 0.920 ± 0.003 | 0.886 ± 0.001 | 0.643 ± 0.001 | 0.268 ± 0.001 |
+| C | 0.193 ± 0.009 | 0.509 ± 0.010 | 1.014 ± 0.005 | 0.868 ± 0.007 | 0.605 ± 0.008 | 0.239 ± 0.003 |
+| D | 0.139 ± 0.002 | 0.413 ± 0.003 | 0.911 ± 0.003 | 0.891 ± 0.001 | 0.651 ± 0.001 | 0.268 ± 0.002 |
+
+Bond F1 falls steeply with the share hidden because recall does: at 75%
+hidden, precision on cation bonds is still about 0.61 while recall is about
+0.02. The model rarely commits to a bond when most of the ion is unknown.
+
+### What the partner is worth
+
+The same hidden labels are scored three times: with the true partner, with a
+substitute of the same sign, size and frequency, and with the partner hidden.
+The table gives the increase in atom cross-entropy over the true partner. The
+bracket is the standard error over the scored salts (757 for cations, 779 for
+anions), averaged over the seeds; it is the uncertainty that matters for
+whether the effect is zero.
+
+| Variant, ion | Share hidden | Atom CE with true partner | Wrong partner costs | No partner costs |
+|---|---|---|---|---|
+| B, cation | 25% | 0.203 | +0.022 (0.005) | +0.006 (0.002) |
+| B, cation | 50% | 0.410 | +0.034 (0.006) | +0.008 (0.002) |
+| B, cation | 75% | 0.597 | +0.042 (0.007) | +0.009 (0.003) |
+| B, anion | 25% | 0.150 | +0.017 (0.008) | +0.005 (0.003) |
+| B, anion | 50% | 0.429 | +0.030 (0.010) | +0.014 (0.006) |
+| B, anion | 75% | 0.920 | +0.045 (0.014) | +0.023 (0.009) |
+| C, cation | 25% | 0.236 | +0.012 (0.004) | +0.004 (0.002) |
+| C, cation | 50% | 0.442 | +0.021 (0.005) | +0.006 (0.002) |
+| C, cation | 75% | 0.612 | +0.022 (0.005) | +0.006 (0.002) |
+| C, anion | 25% | 0.193 | +0.006 (0.003) | +0.002 (0.002) |
+| C, anion | 50% | 0.509 | +0.013 (0.004) | +0.007 (0.003) |
+| C, anion | 75% | 1.014 | +0.018 (0.006) | +0.011 (0.004) |
+| D, cation | 25% | 0.202 | +0.024 (0.005) | +0.008 (0.002) |
+| D, cation | 50% | 0.406 | +0.034 (0.007) | +0.007 (0.002) |
+| D, cation | 75% | 0.595 | +0.043 (0.008) | +0.010 (0.002) |
+| D, anion | 25% | 0.139 | +0.023 (0.009) | +0.007 (0.004) |
+| D, anion | 50% | 0.413 | +0.036 (0.011) | +0.016 (0.006) |
+| D, anion | 75% | 0.911 | +0.052 (0.016) | +0.026 (0.009) |
+
+- Variant A scores exactly 0 in every cell, as it must: nothing crosses
+  between its ions. This is the check that the comparison is fair.
+- The effect is not noise: the cost of a wrong partner is 2 to 6 standard
+  errors from zero in every cell of B and D and grows with the share hidden.
+- The true partner is worth little. Seeing it instead of nothing improves atom
+  prediction by 2% to 3%. A wrong partner costs 2 to 5 times as much as no
+  partner, so much of the measured effect is the model being misled by a
+  mismatched partner.
+- The effect is in atom types only. Bond cross-entropy changes by 0.002 or
+  less in every cell.
+- C uses the partner about half as much as B.
+
+Not yet measured: how predictable one ion of an IL is from the other in the
+data itself. If IL collections are close to a grid of cations crossed with
+anions, a small benefit is the most any model could show.
+
+## Experiment 1: generating both ions from nothing
+
+5,000 draws per checkpoint, same sizes, seed and sampler settings throughout,
+64 sampler steps, all three sampler rules off. Invalid draws count. A pair is
+valid when both ions are one connected piece with allowed valences and the
+right charge; this says nothing about stability or melting point.
+
+| Model | Valid pairs | Distinct valid pairs | New polyatomic cations | New polyatomic anions |
+|---|---|---|---|---|
+| `ions` (backbone only) | 3,937 | 3,937 | 3,921 | 3,091 |
+| `ions_notree` (backbone only) | 3,843 | 3,843 | 3,832 | 3,090 |
+| A | 3,479 ± 42 | 3,456 ± 41 | 2,899 ± 50 | 1,240 ± 25 |
+| B | 3,297 ± 48 | 3,283 ± 48 | 2,755 ± 48 | 1,132 ± 44 |
+| C | 3,161 ± 93 | 3,156 ± 94 | 2,843 ± 74 | 1,396 ± 75 |
+| D | 3,361 ± 47 | 3,342 ± 52 | 2,777 ± 39 | 1,131 ± 14 |
+
+"New" means absent from the IL training salts.
+
+### How the distinct valid pairs are new
+
+| Variant | Training pair | Known ions, new pairing | New cation only | New anion only | Both new |
+|---|---|---|---|---|---|
+| A | 80 ± 4 | 176 ± 16 | 1,845 ± 34 | 196 ± 9 | 1,159 ± 26 |
+| B | 80 ± 2 | 127 ± 10 | 1,844 ± 26 | 206 ± 6 | 1,026 ± 30 |
+| C | 28 ± 5 | 74 ± 5 | 1,534 ± 48 | 134 ± 11 | 1,387 ± 66 |
+| D | 82 ± 3 | 160 ± 7 | 1,857 ± 36 | 218 ± 11 | 1,026 ± 5 |
+
+### How close the new ions are to known IL ions
+
+Median Tanimoto similarity of each new ion to its nearest training ion of the
+same sign, beside the same number for the real held-out ions.
+
+| Model | New cations | New anions | Held-out cations found, per seed (of 278) | Held-out salts found, per seed (of 798) |
+|---|---|---|---|---|
+| Real held-out ions | 0.74 | 0.48 | | |
+| `ions` (backbone only) | 0.22 | 0.21 | 1 | 0 |
+| A | 0.34 | 0.32 | 29, 24, 26 | 14, 5, 9 |
+| B | 0.34 | 0.33 | 19, 23, 27 | 10, 7, 6 |
+| C | 0.30 | 0.30 | 14, 13, 13 | 2, 0, 0 |
+| D | 0.35 | 0.33 | 23, 23, 31 | 12, 10, 10 |
+
+At most 3 of the 51 held-out anions were found by any run.
+
+Of the new ions, some exist in PubChem: about 445 to 500 of the new cations
+(16% to 18%) and 264 to 356 of the new anions (23% to 25%), depending on the
+variant.
+
+### Why draws fail
+
+Invalid ions per 5,000 draws, by reason.
+
+| Variant | Cation: several pieces | Cation: valence | Cation: charge | Anion: several pieces | Anion: valence | Anion: charge |
+|---|---|---|---|---|---|---|
+| A | 490 ± 19 | 173 ± 14 | 32 ± 5 | 425 ± 27 | 469 ± 18 | 56 ± 6 |
+| B | 571 ± 29 | 192 ± 18 | 47 ± 2 | 476 ± 38 | 505 ± 30 | 76 ± 0 |
+| C | 456 ± 60 | 296 ± 67 | 63 ± 3 | 462 ± 47 | 671 ± 36 | 87 ± 9 |
+| D | 632 ± 49 | 171 ± 13 | 56 ± 8 | 515 ± 4 | 351 ± 25 | 76 ± 10 |
+
+These are the failures the three sampler rules exist to prevent. Generation
+with the rules on has not been run on these checkpoints.
+
+### Reading
+
+- Training on ILs moves the model toward ILs. The backbone alone generates
+  generic charged molecules (similarity 0.22, one held-out cation found);
+  after the IL stage similarity is 0.34 and 13 to 31 held-out cations, which
+  the model never saw, are produced.
+- The output is almost all new and does not repeat: over 99% of valid pairs
+  are distinct and about 2% are training salts.
+- The new ions are much further from known IL ions than real unseen IL ions
+  are (0.34 against 0.74 for cations). This is the main limitation.
+- Exchange does not help generation. A has the most valid pairs; C has the
+  fewest and finds the fewest held-out cations and salts.
+
+## Summary
+
+| Question | Answer |
+|---|---|
+| Does partner information help (B against A)? | Yes, slightly: IL validation loss 0.5335 against 0.5454, and a measurable cost when the partner is swapped. It costs about 180 valid pairs in 5,000. |
+| Does atom-level access help beyond one summary (C against B)? | No. C is worse than B and than A on every IL measure. Its heads are smaller, so the comparison is not matched in size. |
+| Does the spanning-tree feature help (B against D)? | No. D is equal or slightly better everywhere. |
+| Does the model generate new ILs? | It generates valid, distinct, new salts and rediscovers about 10% of the held-out cations, but its new ions are far less similar to known IL ions than real held-out ones are. |
+
+## Not done
+
+- Generation with the sampler rules on.
+- The partner experiment on held-out PubChem salts, and the predictability of
+  one ion from the other in the data.
+- `torch.compile` was tested for speed and left out: under mixed precision the
+  compiled atom-level exchange trained to a worse and non-repeatable loss.
