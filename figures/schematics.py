@@ -1,16 +1,20 @@
-"""Schematic figures for the blog post: the representation, the exchange, the training pipeline.
+"""Schematic figures for the blog post: the representation, the exchange, the training stages.
 
-Unlike the data figures (figures/data/make_figures.py) these draw diagrams,
-not measured numbers, so there is no numbers file behind them. Style follows
-figures/STYLE.md through figures/theme.py; each figure is saved as PDF (the
-house format) and PNG (for the blog).
+    6  representation   a salt as the model sees it: two blocks of atoms, labels inside each block only
+    7  exchange         what crosses between the two ions in variants A, B and C
+    8  training stages  the three stages, what each trains, and the sampler they lead to
 
-Usage:
-    python figures/schematics.py                  # all three
+These draw structure, not measurements, so no numbers file sits behind them.
+The counts in figure 8 are the constants below, each with its source. Every
+schematic is laid out in inches on a canvas of its own size, so a font size in
+points and a distance on the page can be compared directly. Style follows
+figures/STYLE.md through figures/theme.py.
+
+    python figures/schematics.py                  # all three, as PDF and PNG
     python figures/schematics.py --only exchange  # one of them
 """
-
 import argparse
+import math
 from pathlib import Path
 
 import matplotlib
@@ -19,255 +23,256 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 
-from theme import GRAY, GRAY_DARK, GRAY_LIGHT, INK, ORANGE_SOFT, TEAL, apply_theme, save
+import theme
+from theme import GRAY, GRAY_DARK, GRAY_LIGHT, INK, ORANGE_SOFT, TEAL
 
-HERE = Path(__file__).parent
-OUT = HERE / "out"
+OUT = Path(__file__).resolve().parent / "out"
 
-ELEMENT_TEXT = 6.5
+# Counts of the article runs (docs/experiment_results.md), read from the run folders.
+SINGLE_IONS = 1_215_692  # training ions of the PubChem build the backbone was pretrained on (its stats.json)
+PUBCHEM_SALTS = 200_000  # PubChem salts given to the pair stage ("pairs" in its run.json), of 200,737 that pass the filter
+IL_SALTS = 6_041  # ILGen training salts; 798 more are held out
+MEASURED_SALTS = 860  # salts with a usable melting point, which the scorer is trained and tested on (docs/model_results.md)
 
-
-def rounded_box(ax, x, y, w, h, face="none", edge=GRAY, lw=0.6, radius=0.05):
-    """A rounded rectangle in data coordinates."""
-    box = FancyBboxPatch(
-        (x, y), w, h, boxstyle=f"round,pad=0,rounding_size={radius}",
-        facecolor=face, edgecolor=edge, linewidth=lw, zorder=1,
-    )
-    ax.add_patch(box)
-    return box
+NOTE = theme.TICK  # 6 pt: the running text of a schematic
+ATOM = 0.15  # diameter of an atom, inches
+DASH = (0, (2.5, 2))
 
 
-def arrow(ax, start, end, color=INK, lw=0.6, style="-|>", curve=0.0, shrink=2, alpha=1.0, dashed=False):
-    a = FancyArrowPatch(
-        start, end, arrowstyle=style, mutation_scale=5, color=color, linewidth=lw,
-        connectionstyle=f"arc3,rad={curve}", shrinkA=shrink, shrinkB=shrink,
-        linestyle=(0, (2, 1.6)) if dashed else "solid", alpha=alpha, zorder=4,
-    )
-    ax.add_patch(a)
-    return a
+def canvas(width: float, height: float):
+    """A figure covered by one axes whose units are inches, (0, 0) at the bottom left."""
+    fig = plt.figure(figsize=(width, height))
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(0, width)
+    ax.set_ylim(0, height)
+    ax.axis("off")
+    return fig, ax
 
 
-def note(ax, text, xy, xytext, color=INK, ha="left"):
-    """Small annotation text with a thin leader arrow."""
-    ax.annotate(
-        text, xy=xy, xytext=xytext, fontsize=6, color=color, ha=ha, va="center",
-        arrowprops=dict(arrowstyle="-", color=GRAY, linewidth=0.45, shrinkA=1, shrinkB=3),
-        zorder=5,
-    )
+def area(across: float) -> float:
+    """The scatter size of a marker `across` inches wide."""
+    return (across * 72) ** 2
 
 
-def chip(ax, x, y, label, color=TEAL):
-    """A small filled circle with white text — phase numbers, gates."""
-    ax.scatter([x], [y], s=140, color=color, zorder=6)
-    ax.text(x, y, label, color="white", fontsize=6.5, fontweight="bold", ha="center", va="center", zorder=7)
+def frame(ax, left, bottom, right, top, face="none", edge=GRAY_LIGHT, radius=0.06, dashed=False) -> None:
+    ax.add_patch(FancyBboxPatch(
+        (left, bottom), right - left, top - bottom, boxstyle=f"round,pad=0,rounding_size={radius}",
+        facecolor=face, edgecolor=edge, linewidth=0.7, linestyle=DASH if dashed else "solid", zorder=1,
+    ))
 
 
-# ---------------------------------------------------------------- representation
+def arrow(ax, start, end, color=INK, width=0.6, head=True, gaps=(0.0, 0.0), dashed=False, alpha=1.0) -> None:
+    """A straight arrow; `gaps` are the inches left free at its start and its end."""
+    ax.add_patch(FancyArrowPatch(
+        start, end, arrowstyle="-|>" if head else "-", mutation_scale=5, color=color, linewidth=width, alpha=alpha,
+        shrinkA=gaps[0] * 72, shrinkB=gaps[1] * 72, linestyle=DASH if dashed else "solid", zorder=2,
+    ))
 
-def representation() -> None:
-    """fig6: a salt as the model sees it — two atom blocks, one class per atom, bonds within blocks only."""
+
+def atom(ax, x, y, color, label="") -> None:
+    ax.scatter([x], [y], s=area(ATOM), color=color, linewidths=0, zorder=3)
+    if label:
+        ax.text(x, y, label, color="white", fontsize=NOTE, fontweight="bold", ha="center", va="center_baseline", zorder=4)
+
+
+def note(ax, x, y, text, color=GRAY_DARK, size=NOTE, **keywords) -> None:
+    ax.text(x, y, text, fontsize=size, color=color, **{"va": "center", "linespacing": 1.35, **keywords})
+
+
+# ---------- 6: the representation ----------
+
+def representation():
     from rdkit import Chem
     from rdkit.Chem import rdDepictor
 
-    cation_smiles, anion_smiles = "CCn1cc[n+](C)c1", "N#C[N-]C#N"
-    mols = [Chem.MolFromSmiles(s) for s in (cation_smiles, anion_smiles)]
-    for m in mols:
-        Chem.Kekulize(m, clearAromaticFlags=True)
-        rdDepictor.Compute2DCoords(m)
+    fig, ax = canvas(5.2, 2.56)
+    top, bottom = 2.48, 0.88
+    blocks = (("cation block", "CCn1cc[n+](C)c1", TEAL, 0.08, 2.38), ("anion block", "N#C[N-]C#N", ORANGE_SOFT, 2.82, 5.12))
+    low, high = bottom + 0.18, top - 0.50  # between these the atom centres sit, under the two header lines
 
-    order = {"SINGLE": 1, "DOUBLE": 2, "TRIPLE": 3}
-    fig, ax = plt.subplots(figsize=(5.2, 2.35))
-    apply_theme()
-    ax.set_xlim(0, 10.4)
-    ax.set_ylim(0, 4.7)
-    ax.axis("off")
+    def span(points, axis):
+        values = [point[axis] for point in points]
+        return max(values) - min(values)
 
-    def draw_block(mol, x0, y0, scale, face_color, block_label, size_label, frame_w, frame_h):
-        """Atoms as circles coloured per ion, bonds as lines whose weight is the order."""
-        conf = mol.GetConformer()
-        pts = [(x0 + conf.GetAtomPosition(i).x * scale, y0 + conf.GetAtomPosition(i).y * scale)
-               for i in range(mol.GetNumAtoms())]
-        rounded_box(ax, x0 - 0.55, y0 - 0.75, frame_w, frame_h, edge=GRAY_LIGHT, lw=0.7, radius=0.09)
-        ax.text(x0 + frame_w / 2 - 0.55, y0 + frame_h - 0.62, block_label, fontsize=7, color=INK, ha="center")
-        ax.text(x0 + frame_w / 2 - 0.55, y0 + frame_h - 0.92, size_label, fontsize=6, color=GRAY, ha="center")
+    drawings = []
+    for _, smiles, *_ in blocks:
+        mol = Chem.MolFromSmiles(smiles)
+        Chem.Kekulize(mol, clearAromaticFlags=True)  # the repo's convention: explicit single and double bonds
+        rdDepictor.Compute2DCoords(mol)
+        place = mol.GetConformer()
+        points = [(place.GetAtomPosition(i).x, place.GetAtomPosition(i).y) for i in range(mol.GetNumAtoms())]
+        if span(points, 1) > span(points, 0):
+            points = [(y, -x) for x, y in points]  # lay a tall drawing on its side
+        drawings.append((mol, points))
+    # One scale for both ions, so that a bond is the same length in both blocks.
+    scale = min(0.21, *(min((right - left - 0.5) / span(points, 0), (high - low) / max(span(points, 1), 1e-6))
+                        for (_, points), (*_, left, right) in zip(drawings, blocks)))
+
+    orders = {Chem.BondType.SINGLE: 1, Chem.BondType.DOUBLE: 2, Chem.BondType.TRIPLE: 3}
+    for (mol, points), (name, _, color, left, right) in zip(drawings, blocks):
+        frame(ax, left, bottom, right, top)
+        middle = (left + right) / 2
+        note(ax, middle, top - 0.15, name, color=INK, size=theme.LABEL, ha="center")
+        note(ax, middle, top - 0.31, f"{mol.GetNumAtoms()} heavy atoms: the size is drawn first", color=GRAY, ha="center")
+        shift_x = middle - scale * (max(x for x, _ in points) + min(x for x, _ in points)) / 2
+        shift_y = (low + high) / 2 - scale * (max(y for _, y in points) + min(y for _, y in points)) / 2
+        placed = [(shift_x + scale * x, shift_y + scale * y) for x, y in points]
         for bond in mol.GetBonds():
-            i, j = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
-            (x1, y1), (x2, y2) = pts[i], pts[j]
-            n = order.get(str(bond.GetBondType()), 1)
-            dx, dy = x2 - x1, y2 - y1
-            length = max((dx * dx + dy * dy) ** 0.5, 1e-6)
-            off_x, off_y = -dy / length * 0.022, dx / length * 0.022
-            for k in range(n):  # one line per order; the middle line centred
-                shift = (k - (n - 1) / 2)
-                ax.plot([x1 + off_x * 2 * shift + dx / length * 0.032, x2 + off_x * 2 * shift - dx / length * 0.032],
-                        [y1 + off_y * 2 * shift + dy / length * 0.032, y2 + off_y * 2 * shift - dy / length * 0.032],
-                        color=INK, linewidth=0.9, solid_capstyle="round", zorder=2)
-        charged = []
-        for i, atom in enumerate(mol.GetAtoms()):
-            x, y = pts[i]
-            ax.scatter([x], [y], s=90, color=face_color, zorder=3)
-            symbol = atom.GetSymbol()
-            ax.text(x, y, symbol, color="white", fontsize=ELEMENT_TEXT, fontweight="bold",
-                    ha="center", va="center", zorder=4)
-            if atom.GetFormalCharge():
-                sign = "+" if atom.GetFormalCharge() > 0 else "−"
-                ax.text(x + 0.11, y + 0.11, sign, fontsize=5.5, color=INK, ha="center", va="center", zorder=5)
-                charged.append((x, y, sign))
-        return pts, charged
+            (x1, y1), (x2, y2) = placed[bond.GetBeginAtomIdx()], placed[bond.GetEndAtomIdx()]
+            length = math.hypot(x2 - x1, y2 - y1)
+            across_x, across_y = -(y2 - y1) / length, (x2 - x1) / length
+            lines = orders[bond.GetBondType()]
+            for line in range(lines):  # one line per bond order, side by side
+                offset = (line - (lines - 1) / 2) * 0.04
+                ax.plot([x1 + across_x * offset, x2 + across_x * offset], [y1 + across_y * offset, y2 + across_y * offset],
+                        color=INK, linewidth=0.9, solid_capstyle="butt", zorder=2)
+        for (x, y), member in zip(placed, mol.GetAtoms()):
+            atom(ax, x, y, color, member.GetSymbol() + {1: "⁺", -1: "⁻"}.get(member.GetFormalCharge(), ""))
 
-    cat_pts, cat_charged = draw_block(mols[0], 1.15, 1.55, 0.42, TEAL, "cation block", "8 heavy atoms", 2.9, 3.1)
-    ani_pts, ani_charged = draw_block(mols[1], 6.55, 1.55, 0.42, ORANGE_SOFT, "anion block", "5 heavy atoms", 2.9, 3.1)
+    gap = (blocks[0][4] + blocks[1][3]) / 2
+    ax.plot([gap, gap], [bottom + 0.08, top - 0.08], color=GRAY, linewidth=0.7, linestyle=DASH, zorder=2)
 
-    arrow(ax, (4.62, 2.6), (6.0, 2.6), color=GRAY, lw=0.6, style="<|-|>", dashed=True)
-    ax.text(5.31, 2.86, "no bond labels\ncross the gap", fontsize=6, color=GRAY, ha="center", va="center")
-
-    n_plus = next((x, y, s) for x, y, s in cat_charged if s == "+")
-    note(ax, "one class per atom:\nelement + formal charge", (n_plus[0] + 0.05, n_plus[1] + 0.16), (2.1, 4.42))
-    note(ax, "one bond class per pair:\nno bond / single / double / triple", cat_pts[2], (0.35, 0.28), ha="left")
-    ax.text(5.2, 0.22, "both sizes are drawn from the training histogram before any label is predicted",
-            fontsize=6, color=GRAY, ha="center")
-
-    save(fig, OUT / "fig6_representation.pdf")
-    save(fig, OUT / "fig6_representation.png")
+    rows = (0.64, 0.41, 0.18)  # the key
+    atom(ax, 0.26, rows[0], TEAL, "N⁺")
+    note(ax, 0.46, rows[0], "atom label: one class per atom, its element together with its formal charge", color=INK)
+    for offset in (-0.02, 0.02):
+        ax.plot([0.14, 0.38], [rows[1] + offset] * 2, color=INK, linewidth=0.9, solid_capstyle="butt")
+    note(ax, 0.46, rows[1], "bond label: one class per pair of atoms of the same ion: none, single, double or triple", color=INK)
+    ax.plot([0.14, 0.38], [rows[2]] * 2, color=GRAY, linewidth=0.7, linestyle=DASH)
+    note(ax, 0.46, rows[2], "no label joins an atom of the cation to an atom of the anion", color=INK)
+    return fig
 
 
-# ---------------------------------------------------------------- exchange
+# ---------- 7: the exchange ----------
 
-def _ion_row(ax, x0, y, n, color, r=0.095, gap=0.34):
-    pts = [(x0 + i * gap, y) for i in range(n)]
-    for x, yy in pts:
-        ax.scatter([x], [yy], s=64, color=color, zorder=3)
-    return pts
+def exchange():
+    panel, foot = 1.34, 0.44
+    fig, ax = canvas(5.2, 3 * panel + foot - 0.12)  # the top panel needs no room above its capsule
+    cation_atoms, cation_node = [2.92 + 0.22 * i for i in range(6)], 4.28
+    anion_node, anion_atoms = 3.72, [3.98 + 0.22 * i for i in range(5)]
+    reach = ATOM / 2 + 0.012  # where an arrow stops short of an atom
+    panels = (
+        ("a", "A · no exchange",
+         "each atom receives a learned constant\nwhere the partner's message would be.\nthe control: same shapes, no partner."),
+        ("b", "B · super-node exchange (ours)",
+         "the partner's super node goes through\none linear map and a gate, and is added\nto every atom of the other ion."),
+        ("c", "C · atom-level attention", "every atom of one ion attends over\nevery atom of the other."),
+    )
+    for index, (letter, title, text) in enumerate(panels):
+        base = foot + (2 - index) * panel
+        upper, lower, middle = base + 1.00, base + 0.30, base + 0.65
+        ax.text(0.06, upper, letter, fontsize=theme.LETTER, fontweight="bold", va="center")
+        note(ax, 0.28, upper, title, color=INK, size=theme.LABEL)
+        note(ax, 0.28, upper - 0.16, text, va="top")
+
+        # The two ions. A capsule holds what attends to each other: an ion's atoms and its super node.
+        frame(ax, 2.78, upper - 0.14, 4.42, upper + 0.14, radius=0.14)
+        frame(ax, 3.58, lower - 0.14, 5.00, lower + 0.14, radius=0.14)
+        for x in cation_atoms:
+            atom(ax, x, upper, TEAL)
+        for x in anion_atoms:
+            atom(ax, x, lower, ORANGE_SOFT)
+        for x, y, color in ((cation_node, upper, TEAL), (anion_node, lower, ORANGE_SOFT)):
+            ax.scatter([x], [y], s=area(0.10), marker="D", facecolor="white", edgecolor=color, linewidth=1.0, zorder=3)
+        note(ax, 2.70, upper, "cation", ha="right")
+        note(ax, 3.50, lower, "anion", ha="right")
+        note(ax, 4.50, upper, "super node", color=GRAY)
+
+        if letter == "a":  # a constant for each sign; nothing leaves either ion
+            for x, targets, y in ((anion_node, cation_atoms, upper), (cation_node, anion_atoms, lower)):
+                ax.scatter([x], [middle], s=area(0.085), marker="s", color=GRAY, linewidths=0, zorder=3)
+                for target in targets:
+                    arrow(ax, (x, middle), (target, y), color=GRAY, width=0.5, gaps=(0.06, reach))
+            note(ax, 4.40, middle + 0.075, "learned constant", color=GRAY)
+        elif letter == "b":  # each super node goes to every atom of the other ion, in the sender's colour
+            for target in anion_atoms:
+                arrow(ax, (cation_node, upper), (target, lower), color=TEAL, width=0.8, gaps=(0.085, reach))
+            for target in cation_atoms:
+                arrow(ax, (anion_node, lower), (target, upper), color=ORANGE_SOFT, width=0.8, gaps=(0.085, reach))
+        else:  # every atom with every atom of the other ion
+            for start in cation_atoms:
+                for end in anion_atoms:
+                    arrow(ax, (start, upper), (end, lower), color=GRAY_DARK, width=0.35, head=False, gaps=(reach, reach), alpha=0.6)
+
+    note(ax, 2.6, 0.21, "inside a capsule the atoms and the ion's super node attend to each other, in every layer.\n"
+                        "what crosses between the two ions does so in the last two layers only.", color=GRAY, ha="center")
+    return fig
 
 
-def _supernode(ax, x, y, color):
-    ax.scatter([x], [y], s=95, marker="D", facecolor="white", edgecolor=color, linewidth=1.0, zorder=4)
+# ---------- 8: the training stages ----------
 
-
-def _within_arrows(ax, pts, super_pt):
-    for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
-        arrow(ax, (x1, y1), (x2, y2), color=GRAY_LIGHT, lw=0.5, style="<|-|>", curve=0.25, alpha=0.9)
-    for x, y in pts[::2]:
-        arrow(ax, (x, y), super_pt, color=GRAY_LIGHT, lw=0.5, style="<|-|>", curve=0.2, alpha=0.9)
-
-
-def exchange() -> None:
-    """fig7: what crosses between the ions — none / the super node / atom-level attention."""
-    fig, axes = plt.subplots(3, 1, figsize=(5.0, 4.6))
-    apply_theme()
-    labels = {
-        "a": ("none — a learned constant", "the control: right shapes, no partner content"),
-        "b": ("the super node of the partner (ours)", "one vector, one linear map, added to every atom"),
-        "c": ("every atom attends over the partner", "atom-level cross-attention, one head"),
+def pipeline():
+    fig, ax = canvas(6.0, 1.92)
+    box, gap, left = 1.30, 0.24, 0.05
+    top, bottom = 1.86, 0.92
+    looks = {  # how a part of the network is drawn in a stage
+        "trained": dict(face=TEAL, edge=TEAL, dashed=False, text="white"),
+        "frozen": dict(face=GRAY_LIGHT, edge=GRAY_LIGHT, dashed=False, text=INK),
+        "absent": dict(face="none", edge=GRAY, dashed=True, text=GRAY),
     }
-    for ax, (letter, (title, sub)) in zip(axes, labels.items()):
-        ax.set_xlim(0, 10)
-        ax.set_ylim(0, 3.2)
-        ax.axis("off")
-        ax.text(0.08, 3.02, letter, fontsize=8, fontweight="bold", color=INK, va="top")
-        ax.text(0.55, 3.02, title, fontsize=7, color=INK, va="top")
-        ax.text(0.55, 2.78, sub, fontsize=6, color=GRAY, va="top")
 
-        cat = _ion_row(ax, 1.3, 2.05, 6, TEAL)
-        ani = _ion_row(ax, 2.15, 0.75, 5, ORANGE_SOFT)
-        cat_super, ani_super = (3.0, 2.72), (3.85, 0.16)
-        if letter != "a":
-            _supernode(ax, *cat_super, TEAL)
-            _supernode(ax, *ani_super, ORANGE_SOFT)
-            ax.text(cat_super[0] + 0.28, cat_super[1], "super node", fontsize=6, color=INK, va="center")
-            _within_arrows(ax, cat, cat_super)
-            _within_arrows(ax, ani, ani_super)
-        else:
-            for (x1, y1), (x2, y2) in zip(cat, cat[1:]):
-                arrow(ax, (x1, y1), (x2, y2), color=GRAY_LIGHT, lw=0.5, style="<|-|>", curve=0.25, alpha=0.9)
-            for (x1, y1), (x2, y2) in zip(ani, ani[1:]):
-                arrow(ax, (x1, y1), (x2, y2), color=GRAY_LIGHT, lw=0.5, style="<|-|>", curve=0.25, alpha=0.9)
+    def part(x, y, name, state, wide=0.55, high=0.20):
+        look = looks[state]
+        frame(ax, x, y - high / 2, x + wide, y + high / 2, face=look["face"], edge=look["edge"], radius=high / 2, dashed=look["dashed"])
+        if name:
+            note(ax, x + wide / 2, y, name, color=look["text"], size=5.5, ha="center", va="center_baseline", zorder=4)
 
-        mid = 1.4
-        if letter == "a":
-            box_x, box_y = 4.1, mid - 0.16
-            rounded_box(ax, box_x, box_y, 1.8, 0.34, edge=GRAY, lw=0.6)
-            ax.text(box_x + 0.9, mid, "learned constant", fontsize=6, color=INK, ha="center", va="center")
-            for x, y in ani:
-                arrow(ax, (box_x + 1.8, mid), (x + 0.04, y + 0.1), color=GRAY, lw=0.55, curve=0.12)
-            for x, y in cat:
-                arrow(ax, (box_x + 1.8, mid), (x - 0.04, y - 0.1), color=GRAY, lw=0.55, curve=-0.12)
-        elif letter == "b":
-            for x, y in cat:
-                arrow(ax, ani_super, (x, y + 0.11), color=TEAL, lw=1.0, curve=0.1)
-            for x, y in ani:
-                arrow(ax, cat_super, (x, y - 0.11), color=ORANGE_SOFT, lw=0.7, curve=0.1, alpha=0.75)
-            ax.text(7.6, 1.62, "gate\ntanh(g)\nper direction,\nper layer", fontsize=5.5, color=GRAY, ha="left", va="center")
-            ax.annotate("partner's super node → one\nlinear map → added to every\natom of the other ion",
-                        xy=(cat[4][0], cat[4][1] + 0.14), xytext=(7.4, 2.5), fontsize=6, color=INK,
-                        arrowprops=dict(arrowstyle="-", color=GRAY, linewidth=0.45), va="center")
-        else:
-            for x1, y1 in cat:
-                for x2, y2 in ani:
-                    arrow(ax, (x1, y1), (x2, y2), color=TEAL, lw=0.4, style="-", alpha=0.4)
-            ax.annotate("every atom of one ion reads\nevery atom of the other:\n30 arrows per direction here",
-                        xy=(cat[5][0], cat[5][1]), xytext=(7.4, 1.9), fontsize=6, color=INK,
-                        arrowprops=dict(arrowstyle="-", color=GRAY, linewidth=0.45), va="center")
+    stages = (
+        ("single ions", f"{SINGLE_IONS:,} pubchem ions", ("trained", "absent")),
+        ("ion pairs", f"{PUBCHEM_SALTS:,} pubchem salts", ("trained", "trained")),
+        ("ionic liquids", f"{IL_SALTS:,} ilgen salts", ("frozen", "trained")),
+    )
+    for index, (title, data, (backbone, heads)) in enumerate(stages):
+        x = left + index * (box + gap)
+        frame(ax, x, bottom, x + box, top, face="#F4F4F4", edge=GRAY_LIGHT)
+        ax.scatter([x + 0.16], [top - 0.19], s=area(0.16), color=TEAL, linewidths=0, zorder=3)
+        ax.text(x + 0.16, top - 0.19, str(index + 1), color="white", fontsize=theme.VALUE, fontweight="bold",
+                ha="center", va="center_baseline", zorder=4)
+        note(ax, x + 0.30, top - 0.19, title, color=INK, size=theme.LABEL)
+        note(ax, x + 0.08, top - 0.43, data)
+        part(x + 0.08, bottom + 0.20, "backbone", backbone)
+        part(x + 0.67, bottom + 0.20, "ion heads", heads)
+        arrow(ax, (x + box, (top + bottom) / 2), (x + box + gap, (top + bottom) / 2), width=0.7, gaps=(0.03, 0.03))
 
-    fig.text(0.5, 0.008, "faint: within-ion attention, every layer · solid: what crosses the ions, in the last two layers only",
-             fontsize=6, color=GRAY, ha="center")
-    fig.subplots_adjust(hspace=0.34, top=0.99, bottom=0.035, left=0.01, right=0.99)
-    save(fig, OUT / "fig7_exchange.pdf")
-    save(fig, OUT / "fig7_exchange.png")
+    x = left + 3 * (box + gap)  # what the three stages lead to
+    frame(ax, x, bottom, x + box, top, edge=GRAY)
+    note(ax, x + 0.08, top - 0.19, "sampling", color=INK, size=theme.LABEL)
+    note(ax, x + 0.08, top - 0.43, "two sizes in, a salt out")
+    note(ax, x + 0.08, bottom + 0.21, "optional rules: charge,\nconnection, valence")
+
+    part(0.05, 0.70, "", "trained", wide=0.26, high=0.11)  # the key
+    note(ax, 0.37, 0.70, "trained in this stage")
+    part(1.52, 0.70, "", "frozen", wide=0.26, high=0.11)
+    note(ax, 1.84, 0.70, "frozen")
+    part(2.36, 0.70, "", "absent", wide=0.26, high=0.11)
+    note(ax, 2.68, 0.70, "not added yet")
+    note(ax, 0.05, 0.42, "backbone: a graph transformer over the atoms and atom pairs of one ion", color=GRAY)
+    note(ax, 0.05, 0.24, "ion heads: adapters for each sign, and the exchange between the two ions", color=GRAY)
+
+    frame(ax, 3.74, 0.08, x + box, 0.56, edge=GRAY_LIGHT)  # the scorer, a model of its own
+    note(ax, 3.84, 0.41, "melting-point scorer", color=INK, size=theme.LABEL)
+    note(ax, 3.84, 0.22, f"trained apart, on {MEASURED_SALTS} measured salts")
+    arrow(ax, (5.36, 0.56), (5.36, bottom), color=GRAY, gaps=(0.02, 0.03), dashed=True)
+    note(ax, 5.28, 0.74, "scores the samples", color=GRAY, ha="right")
+    return fig
 
 
-# ---------------------------------------------------------------- pipeline
-
-def pipeline() -> None:
-    """fig8: the three training phases and the melting-point scorer beside them."""
-    fig, ax = plt.subplots(figsize=(5.4, 2.0))
-    apply_theme()
-    ax.set_xlim(0, 10.8)
-    ax.set_ylim(0, 3.9)
-    ax.axis("off")
-
-    boxes = [
-        (0.15, "pubchem\nlone ions", "1,183,690", 1.95),
-        (3.05, "pubchem\nsalts", "200,737", 1.75),
-        (5.95, "ilgen salts", "6,041 train\n798 held out", 1.9),
-        (8.85, "salt\nsampler", "+ the three\nrules", 1.75),
-    ]
-    top, height = 2.6, 1.0
-    for x, title, size_text, w in boxes:
-        rounded_box(ax, x, top - height / 2 - 0.28, w, height, face="#F2F2F2", edge=GRAY, lw=0.6, radius=0.08)
-        ax.text(x + w / 2, top + 0.08, title, fontsize=6.8, color=INK, ha="center", va="center", linespacing=1.25)
-        ax.text(x + w / 2, top - 0.42, size_text, fontsize=5.8, color=GRAY, ha="center", va="center", linespacing=1.2)
-
-    phases = [
-        (2.13, "1", "backbone trains", 1e-3),
-        (5.03, "2", "backbone + ion\nheads train", None),
-        (7.93, "3", "ion heads only\nbackbone frozen", None),
-    ]
-    for x, number, label, _lr in phases:
-        arrow(ax, (x - 0.22, top - 0.05), (x + 0.62, top - 0.05), color=INK, lw=0.7)
-        chip(ax, x + 0.2, top + 0.42, number)
-        ax.text(x + 0.2, top - 0.78, label, fontsize=5.8, color=INK, ha="center", va="center", linespacing=1.2)
-
-    rounded_box(ax, 2.0, 0.16, 2.5, 0.62, face="none", edge=GRAY_LIGHT, lw=0.7, radius=0.07)
-    ax.text(3.25, 0.62, "melting-point scorer", fontsize=6.2, color=INK, ha="center", va="center")
-    ax.text(3.25, 0.36, "independent ensemble · 860 measured salts", fontsize=5.4, color=GRAY, ha="center", va="center")
-    arrow(ax, (4.55, 0.5), (8.8, 1.55), color=GRAY, lw=0.55, curve=-0.18, dashed=True)
-    ax.text(7.15, 0.62, "ranks its samples —\na lead, not a prediction", fontsize=5.6, color=GRAY, ha="center", va="center", linespacing=1.2)
-
-    save(fig, OUT / "fig8_pipeline.pdf")
-    save(fig, OUT / "fig8_pipeline.png")
+FIGURES = {"representation": ("fig6_representation", representation), "exchange": ("fig7_exchange", exchange),
+           "pipeline": ("fig8_pipeline", pipeline)}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--only", choices=("representation", "exchange", "pipeline"), help="draw a single schematic")
+    parser.add_argument("--only", choices=sorted(FIGURES), help="draw a single schematic")
     args = parser.parse_args()
+    theme.apply_theme()
     OUT.mkdir(exist_ok=True)
-    all_three = {"representation": representation, "exchange": exchange, "pipeline": pipeline}
-    for name, draw in all_three.items():
+    for name, (file, make) in FIGURES.items():
         if args.only in (None, name):
-            draw()
-            print(f"drew {name} -> {OUT}/")
+            fig = make()
+            for suffix in ("pdf", "png"):
+                print(f"[figures] saved {theme.save(fig, OUT / f'{file}.{suffix}')}")
+            plt.close(fig)
 
 
 if __name__ == "__main__":

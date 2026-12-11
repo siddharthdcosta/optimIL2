@@ -1,16 +1,29 @@
-"""The model-result figures: denoising curves, partner benefit, validity, similarity.
+"""The model-result figures: how the four variants fill in an ion, use the partner, and generate.
 
-Reads the evaluation reports of the article runs (variants A-D, three seeds
-each) from the data volume and draws from a cached numbers file, so the plots
-can be redrawn with --plot-only without the run folders.
+    9   denoising         a, b: atom cross-entropy against the share of an ion that is hidden, per variant.
+                          c: variant B minus variant A, seed by seed: what the exchange itself changes.
+    10  partner benefit   what a wrong partner and no partner cost over the true one. a: cations. b: anions.
+    11  validity          valid pairs per variant, without and with the three sampler rules.
+    12  similarity        new generated ions beside real unseen ions: similarity to the nearest training ion.
 
-    python figures/results.py                 # read the runs, cache, draw
-    python figures/results.py --plot-only     # draw from the cache
+The variants (docs/experiments.md), three seeds each:
 
-The runs live in $OPTIMIL2_DATA/runs (the article data root on this machine).
-Style follows figures/STYLE.md through figures/theme.py.
+    A   nothing crosses between the ions
+    B   the partner's super node crosses
+    C   every atom attends over the partner's atoms
+    D   as B, without the spanning-tree feature
+
+The numbers come from the evaluation reports of the IL-stage runs,
+$OPTIMIL2_DATA/runs/il_<variant>_s<seed>_<key>/eval/{denoising,generation,generation_rules}.json.
+They are saved, seed by seed, to figures/data/results_numbers.json and the
+figures are drawn from that file, so they can be redrawn without the runs.
+
+    python figures/results.py                          # read the runs, save the numbers, draw as PDF
+    python figures/results.py --plot-only --format png # redraw from the saved numbers
+
+Validity without rules is out of 5,000 draws and with rules out of 1,000, so
+figure 11 shows shares. Figure 12 is variant B, seed 0.
 """
-
 import argparse
 import json
 import os
@@ -21,254 +34,200 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 
-from theme import GRAY, GRAY_DARK, GRAY_LIGHT, INK, ORANGE, ORANGE_SOFT, TEAL, apply_theme, desaturate, panel_letter, save
+import theme
+from theme import GRAY, GRAY_DARK, INK, ORANGE_SOFT, TEAL
 
-HERE = Path(__file__).parent
+HERE = Path(__file__).resolve().parent
 NUMBERS = HERE / "data" / "results_numbers.json"
 OUT = HERE / "out"
-SHARES = ("0.25", "0.5", "0.75")
+
 VARIANTS = ("A", "B", "C", "D")
-COLORS = {"A": "#5C6B73", "B": TEAL, "C": desaturate("#2E5E8E", 0.15), "D": desaturate("#6B4E8E", 0.25)}
-LABELS = {"A": "A · no exchange", "B": "B · super node (ours)", "C": "C · atom attention", "D": "D · ours − tree feature"}
+SEEDS = (0, 1, 2)
+SHARES = ("0.25", "0.5", "0.75")
+SIGNS = ("cation", "anion")
+# Ours is solid teal and drawn last; the others take muted, darker hues.
+LOOK = {"A": "#34476B", "C": "#857A3C", "D": "#9A5B52", "B": TEAL}
+NAMES = {"A": "A · no exchange", "C": "C · atom attention", "D": "D · B without tree feature", "B": "B · super node (ours)"}
 
 
-def _run_folder(root: Path, name: str) -> Path:
-    found = sorted(p for p in root.glob(f"{name}_*") if p.is_dir())
-    if not found:
-        raise SystemExit(f"no run called {name} under {root}")
-    return found[-1]
+# ---------- the numbers ----------
 
+def collect(runs: Path) -> dict:
+    """What the four figures show, one value per seed, read from the run folders."""
+    def report(variant: str, seed: int, kind: str) -> dict:
+        found = sorted(path for path in runs.glob(f"il_{variant}_s{seed}_*") if (path / "eval" / f"{kind}.json").is_file())
+        if len(found) != 1:
+            raise SystemExit(f"expected one run il_{variant}_s{seed} with eval/{kind}.json under {runs}, found {len(found)}")
+        return json.loads((found[0] / "eval" / f"{kind}.json").read_text())
 
-def collect(root: Path) -> dict:
-    """Every number the four figures need, averaged over the three seeds."""
-    numbers: dict = {"denoising": {}, "partner": {}, "validity": {}, "similarity": {}, "delta": {}}
-    per_seed_atom: dict = {v: {"cation": {}, "anion": {}} for v in VARIANTS}
+    numbers: dict = {"atom": {}, "partner": {}, "valid": {}, "draws": {}}
     for variant in VARIANTS:
-        curves = {"cation": {}, "anion": {}}
-        worth = {"cation": {}, "anion": {}}
-        valid_rules, valid_free = [], []
-        raw = {"cation": {}, "anion": {}}
-        for share in SHARES:
-            for sign in ("cation", "anion"):
-                curves[sign][share] = {"atom": [], "f1": [], "f1_se": []}
-                worth[sign][share] = {"swapped": [], "swapped_se": [], "hidden": [], "hidden_se": []}
-        for seed in (0, 1, 2):
-            folder = _run_folder(root, f"il_{variant}_s{seed}")
-            report = json.loads((folder / "eval" / "denoising.json").read_text())["denoising"]
-            for share in SHARES:
-                for sign in ("cation", "anion"):
-                    cell = report[sign][share]
-                    curves[sign][share]["atom"].append(cell["atom_nats_per_label"])
-                    per_seed_atom[variant][sign].setdefault(share, []).append(cell["atom_nats_per_label"])
-                    curves[sign][share]["f1"].append(cell["bond_f1"])
-                    part = cell["partner"]["atom"]
-                    worth[sign][share]["swapped"].append(part["swapped_minus_true"])
-                    worth[sign][share]["swapped_se"].append(part["swapped_minus_true_se"])
-                    worth[sign][share]["hidden"].append(part["hidden_minus_true"])
-                    worth[sign][share]["hidden_se"].append(part["hidden_minus_true_se"])
-            generation = json.loads((folder / "eval" / "generation.json").read_text())["counts"]
-            valid_free.append(100 * generation["valid"]["pairs"] / generation["draws"])
-            rules_path = folder / "eval" / "generation_rules.json"
-            if rules_path.exists():
-                rules = json.loads(rules_path.read_text())["counts"]
-                valid_rules.append(100 * rules["valid"]["pairs"] / rules["draws"])
-        numbers["denoising"][variant] = {
-            sign: {share: {
-                "atom": mean(vals["atom"]), "atom_sd": stdev(vals["atom"]) if len(vals["atom"]) > 1 else 0.0,
-                "f1": mean(vals["f1"]), "f1_sd": stdev(vals["f1"]) if len(vals["f1"]) > 1 else 0.0,
-            } for share, vals in sign_shares.items()}
-            for sign, sign_shares in curves.items()
+        denoising = [report(variant, seed, "denoising")["denoising"] for seed in SEEDS]
+        numbers["atom"][variant] = {
+            sign: {share: [one[sign][share]["atom_nats_per_label"] for one in denoising] for share in SHARES} for sign in SIGNS
         }
         numbers["partner"][variant] = {
-            sign: {share: {
-                "swapped": mean(vals["swapped"]), "swapped_sd": stdev(vals["swapped"]) if len(vals["swapped"]) > 1 else 0.0,
-                "hidden": mean(vals["hidden"]), "hidden_sd": stdev(vals["hidden"]) if len(vals["hidden"]) > 1 else 0.0,
-                "se": mean(vals["swapped_se"]),
-            } for share, vals in sign_shares.items()}
-            for sign, sign_shares in worth.items()
+            sign: {share: {kind: [one[sign][share]["partner"]["atom"][f"{kind}_minus_true"] for one in denoising]
+                           for kind in ("swapped", "hidden")} for share in SHARES} for sign in SIGNS
         }
-        numbers["validity"][variant] = {
-            "no_rules": mean(valid_free), "no_rules_sd": stdev(valid_free) if len(valid_free) > 1 else 0.0,
-            "rules": mean(valid_rules) if valid_rules else None,
-            "rules_sd": stdev(valid_rules) if len(valid_rules) > 1 else 0.0,
-        }
-        # Similarity is the same split reference for every variant; take seed 0.
-        generation = json.loads((_run_folder(root, f"il_{variant}_s0") / "eval" / "generation.json").read_text())
-        numbers["similarity"][variant] = generation["similarity"]
-
-    # The paired difference B - A, seed by seed: the exchange's own effect.
-    numbers["delta"] = {}
-    for sign in ("cation", "anion"):
-        numbers["delta"][sign] = {}
-        for share in SHARES:
-            paired = [
-                b - a
-                for b, a in zip(per_seed_atom["B"][sign][share], per_seed_atom["A"][sign][share])
-            ]
-            numbers["delta"][sign][share] = {
-                "mean": mean(paired),
-                "sd": stdev(paired) if len(paired) > 1 else 0.0,
-                "all_negative": all(x < 0 for x in paired),
-                "seeds": paired,
-            }
+        numbers["valid"][variant] = {}
+        for name, kind in (("no_rules", "generation"), ("rules", "generation_rules")):
+            counts = [report(variant, seed, kind)["counts"] for seed in SEEDS]
+            numbers["valid"][variant][name] = [100 * one["valid"]["pairs"] / one["draws"] for one in counts]
+            numbers["draws"][name] = counts[0]["draws"]
+    numbers["similarity"] = {"variant": "B", "seed": 0, **report("B", 0, "generation")["similarity"]}
     return numbers
 
 
-# ---------------------------------------------------------------- figures
+# ---------- shared drawing ----------
 
-def denoising(numbers: dict, fmt: str) -> None:
-    """fig9: how well an ion is filled in, against how much of it was hidden.
+def share_axis(axis, label: str) -> list[float]:
+    """The x axis of figures 9 and 10: the share of the ion's labels that is hidden."""
+    places = [float(share) for share in SHARES]
+    axis.set_xticks(places, [f"{100 * place:.0f}%" for place in places])
+    axis.set_xlim(0.19, 0.81)
+    axis.set_xlabel(label)
+    return places
 
-    Panels a and b are the absolute curves; panel c pairs B with A seed by
-    seed, because the exchange's gain is smaller than the spread across
-    seeds and only a paired difference can show it.
-    """
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.2), gridspec_kw={"width_ratios": [1, 1, 0.85]})
-    apply_theme()
-    for ax, sign, letter in zip(axes[:2], ("cation", "anion"), ("a", "b")):
-        for variant in ("A", "C", "D", "B"):  # ours last, on top
-            cells = numbers["denoising"][variant][sign]
-            xs = [float(s) for s in SHARES]
-            ys = [cells[s]["atom"] for s in SHARES]
-            ys_upper = [cells[s]["atom"] + cells[s]["atom_sd"] for s in SHARES]
-            ys_lower = [cells[s]["atom"] - cells[s]["atom_sd"] for s in SHARES]
+
+def spread(values: list[float]) -> float:
+    return stdev(values) if len(values) > 1 else 0.0
+
+
+# ---------- the figures ----------
+
+def figure_9(numbers: dict):
+    fig, (cations, anions, gain) = plt.subplots(1, 3, figsize=(3 * theme.PANEL[0] - 1.0, theme.PANEL[1]), layout="constrained",
+                                               gridspec_kw={"width_ratios": (1, 1, 0.92)})
+    for axis, sign in ((cations, "cation"), (anions, "anion")):
+        places = share_axis(axis, "labels of the ion hidden")
+        for variant in LOOK:
+            values = numbers["atom"][variant][sign]
+            centre = [mean(values[share]) for share in SHARES]
+            wide = [spread(values[share]) for share in SHARES]
             ours = variant == "B"
-            ax.plot(xs, ys, color=COLORS[variant], linewidth=1.0 if ours else 0.6,
-                    marker="o", markersize=2.2, markeredgecolor="white", markeredgewidth=0.4,
-                    label=LABELS[variant] if letter == "a" else None, zorder=5 if ours else 3)
-            ax.fill_between(xs, ys_lower, ys_upper, color=COLORS[variant], alpha=0.10, linewidth=0)
-        ax.set_xlabel("share of the ion's labels hidden")
-        ax.set_ylabel("atom cross-entropy (nats / hidden label)")
-        ax.set_xticks([0.25, 0.5, 0.75])
-        ax.set_title(f"{sign}s", color=INK)
-        panel_letter(ax, letter)
-    axes[0].legend(loc="upper left", handlelength=1.4, borderpad=0.2)
+            axis.plot(places, centre, color=LOOK[variant], linewidth=1.0 if ours else 0.6, marker="o", markersize=2.6,
+                      markeredgecolor="white", markeredgewidth=0.4, label=NAMES[variant], zorder=3 if ours else 2)
+            axis.fill_between(places, [c - w for c, w in zip(centre, wide)], [c + w for c, w in zip(centre, wide)],
+                              color=LOOK[variant], alpha=0.1, linewidth=0)
+        axis.set_title(f"{sign}s", loc="left", pad=3)
+    cations.set_ylabel("atom cross-entropy\n(nats per hidden label)")
+    cations.legend(loc="upper left", handlelength=1.4, borderaxespad=0.2)
 
-    ax = axes[2]
-    width = 0.26
-    for index, share in enumerate(SHARES):
-        xs = index
-        for offset, sign, color in ((-width / 2 - 0.01, "cation", TEAL), (width / 2 + 0.01, "anion", ORANGE_SOFT)):
-            cell = numbers["delta"][sign][share]
-            ax.scatter([xs + offset], [cell["mean"]], s=16, color=color, zorder=4)
-            for seed_value in cell["seeds"]:  # every seed, not just the mean
-                ax.scatter([xs + offset], [seed_value], s=6, color=color, alpha=0.45, zorder=3)
-            ax.vlines(xs + offset, cell["mean"] - cell["sd"], cell["mean"] + cell["sd"], color=color, linewidth=0.6, zorder=2)
-    ax.axhline(0, color=GRAY, linewidth=0.5, zorder=1)
-    ax.set_xticks(range(len(SHARES)))
-    ax.set_xticklabels(["25%", "50%", "75%"])
-    ax.set_xlabel("share hidden")
-    ax.set_ylabel("B − A (nats / hidden label)")
-    ax.set_title("the exchange's own gain", color=INK)
-    panel_letter(ax, "c", x=-0.34)
-    ax.text(0.02, 0.06, "teal cation · orange anion\ndots: the three seeds", transform=ax.transAxes,
-            fontsize=5.5, color=GRAY, va="bottom")
-    save(fig, OUT / f"fig9_denoising.{fmt}")
-    plt.close(fig)
+    # B and A differ by less than the curves above can show, so the third panel takes their difference.
+    places = share_axis(gain, "labels of the ion hidden")
+    gain.axhline(0, color=GRAY, linewidth=0.5, zorder=1)
+    for sign, color, shift in (("cation", TEAL, -0.035), ("anion", ORANGE_SOFT, 0.035)):
+        pairs = [[b - a for a, b in zip(numbers["atom"]["A"][sign][share], numbers["atom"]["B"][sign][share])] for share in SHARES]
+        x = [place + shift for place in places]
+        for place, values in zip(x, pairs):  # the three seeds
+            gain.scatter([place] * len(values), values, s=5, color=color, alpha=0.35, linewidths=0, zorder=2)
+        gain.errorbar(x, [mean(values) for values in pairs], yerr=[spread(values) for values in pairs], fmt="o", color=color,
+                      markersize=3.2, markeredgecolor="white", markeredgewidth=0.4, ecolor=INK, elinewidth=0.5, capsize=1.5,
+                      label=f"{sign}s", zorder=3)
+    gain.set_ylabel("B minus A\n(nats per hidden label)")
+    gain.set_title("change from the exchange", loc="left", pad=3)
+    gain.legend(loc="lower left", handlelength=1, borderaxespad=0.2)
+    theme.panel_letter(cations, "a", x=-0.3)
+    theme.panel_letter(anions, "b", x=-0.16)
+    theme.panel_letter(gain, "c", x=-0.42)
+    return fig
 
 
-def partner(numbers: dict, fmt: str) -> None:
-    """fig10: what the partner is worth — a wrong one versus none at all."""
-    fig, axes = plt.subplots(1, 2, figsize=(5.6, 2.2))
-    apply_theme()
-    for ax, sign, letter in zip(axes, ("cation", "anion"), ("a", "b")):
-        for variant in VARIANTS:
-            if variant == "A":
-                continue  # scores exactly 0 in every cell, by construction
-            cells = numbers["partner"][variant][sign]
-            xs = [float(s) for s in SHARES]
-            for key, style, alpha in (("swapped", "-", 1.0), ("hidden", "--", 0.75)):
-                ys = [cells[s][key] for s in SHARES]
-                sd = [cells[s][f"{key}_sd"] for s in SHARES]
-                ax.plot(xs, ys, style, color=COLORS[variant], linewidth=0.9 if variant == "B" else 0.6,
-                        marker="o", markersize=2.0, markeredgecolor="white", markeredgewidth=0.4, alpha=alpha,
-                        label=(f"{LABELS[variant]}, wrong partner" if key == "swapped" else None) if letter == "b" else None)
-                if key == "swapped":
-                    ax.fill_between(xs, [y - s for y, s in zip(ys, sd)], [y + s for y, s in zip(ys, sd)],
-                                    color=COLORS[variant], alpha=0.10, linewidth=0)
-        ax.axhline(0, color=GRAY, linewidth=0.5, zorder=1)
-        ax.set_xticks([0.25, 0.5, 0.75])
-        ax.set_xlabel("share of the target ion's labels hidden")
-        ax.set_ylabel("extra atom CE over the true partner")
-        ax.set_title(f"{sign}s", color=INK)
-        panel_letter(ax, letter)
-    axes[1].legend(loc="upper left", handlelength=1.6, borderpad=0.2, fontsize=5)
-    fig.text(0.5, -0.02, "solid: a substitute of the same sign, size and frequency · dashed: the partner hidden · A is exactly 0 by construction",
-             fontsize=5.5, color=GRAY, ha="center")
-    save(fig, OUT / f"fig10_partner.{fmt}")
-    plt.close(fig)
+def figure_10(numbers: dict):
+    fig, axes = plt.subplots(1, 2, figsize=(2 * theme.PANEL[0] + 0.9, theme.PANEL[1]), sharey=True, layout="constrained")
+    dashes = {"swapped": "-", "hidden": (0, (3, 2))}
+    for axis, sign in zip(axes, SIGNS):
+        places = share_axis(axis, "labels of the target ion hidden")
+        axis.axhline(0, color=LOOK["A"], linewidth=0.6, zorder=1)  # variant A: nothing crosses, so nothing changes
+        for variant in ("C", "D", "B"):
+            for kind, dash in dashes.items():
+                values = numbers["partner"][variant][sign]
+                centre = [mean(values[share][kind]) for share in SHARES]
+                wide = [spread(values[share][kind]) for share in SHARES]
+                ours = variant == "B"
+                axis.plot(places, centre, color=LOOK[variant], linestyle=dash, linewidth=1.0 if ours else 0.6, marker="o",
+                          markersize=2.6, markeredgecolor="white", markeredgewidth=0.4, zorder=3 if ours else 2)
+                axis.fill_between(places, [c - w for c, w in zip(centre, wide)], [c + w for c, w in zip(centre, wide)],
+                                  color=LOOK[variant], alpha=0.1, linewidth=0)
+        axis.set_title(f"{sign}s", loc="left", pad=3)
+    axes[0].set_ylabel("extra atom cross-entropy\nover the true partner (nats)")
+    key = [Line2D([], [], color=GRAY_DARK, linewidth=0.8, linestyle=dashes["swapped"], label="a wrong partner in view"),
+           Line2D([], [], color=GRAY_DARK, linewidth=0.8, linestyle=dashes["hidden"], label="the partner hidden"),
+           Line2D([], [], linewidth=0, label=" ")]
+    key += [Line2D([], [], color=LOOK[variant], linewidth=1.0 if variant == "B" else 0.6, label=NAMES[variant]) for variant in ("C", "D", "B")]
+    key += [Line2D([], [], color=LOOK["A"], linewidth=0.6, label="A · no exchange:\nzero by construction")]
+    fig.legend(handles=key, loc="outside right center", handlelength=1.8)
+    theme.panel_letter(axes[0], "a", x=-0.3)
+    theme.panel_letter(axes[1], "b", x=-0.06)
+    return fig
 
 
-def validity(numbers: dict, fmt: str) -> None:
-    """fig11: valid pairs, with and without the three sampler rules."""
-    fig, ax = plt.subplots(figsize=(3.4, 2.2))
-    apply_theme()
+def figure_11(numbers: dict):
+    fig, axis = plt.subplots(figsize=(theme.PANEL[0] + 0.3, theme.PANEL[1]), layout="constrained")
     width = 0.36
-    xs = range(len(VARIANTS))
-    for offset, key, color, label in (
-        (-width / 2, "no_rules", GRAY_LIGHT, "no rules"),
-        (width / 2, "rules", TEAL, "charge + connection + valence"),
-    ):
-        values = [numbers["validity"][v][key] for v in VARIANTS]
-        errors = [numbers["validity"][v][f"{key}_sd"] for v in VARIANTS]
-        bars = ax.bar([x + offset for x in xs], values, width * 0.92, color=color, alpha=1.0 if key == "rules" else 0.9,
-                      linewidth=0, label=label, zorder=3)
-        for bar, value in zip(bars, values):
-            if value is None:
-                continue
-            ax.text(bar.get_x() + bar.get_width() / 2, value + 1.2, f"{value:.1f}", fontsize=6, color=INK,
-                    ha="center", va="bottom")
-        ax.errorbar([x + offset for x in xs], values, yerr=errors, fmt="none", ecolor=INK, elinewidth=0.5, capsize=1.5, zorder=4)
-    ax.set_xticks(list(xs))
-    ax.set_xticklabels([f"{v}" for v in VARIANTS])
-    ax.set_xlabel("variant")
-    ax.set_ylabel("valid pairs (% of draws)")
-    ax.set_ylim(0, 112)
-    ax.legend(loc="lower center", bbox_to_anchor=(0.5, -0.42), ncol=2, handlelength=1.0, borderpad=0.1)
-    save(fig, OUT / f"fig11_validity.{fmt}")
-    plt.close(fig)
+    series = (("no_rules", GRAY_DARK, theme.FILL_ALPHA, "no rules"), ("rules", TEAL, 1.0, "charge, connection and valence rules"))
+    for slot, (key, color, alpha, name) in enumerate(series):
+        values = [numbers["valid"][variant][key] for variant in VARIANTS]
+        x = [index + (slot - 0.5) * width for index in range(len(VARIANTS))]
+        centre, wide = [mean(v) for v in values], [spread(v) for v in values]
+        axis.bar(x, centre, width * 0.92, color=color, alpha=alpha, linewidth=0, label=name)
+        axis.errorbar(x, centre, yerr=wide, fmt="none", ecolor=INK, elinewidth=0.5, capsize=1.5)
+        for place, value, bar in zip(x, centre, wide):
+            axis.text(place, value + bar + 1.5, f"{value:.1f}", ha="center", va="bottom", fontsize=theme.VALUE - 1)
+    axis.set_xticks(range(len(VARIANTS)), ["A\nno exchange", "B\nsuper node", "C\natoms", "D\nB, no tree"])
+    axis.tick_params(axis="x", length=0)
+    axis.set_ylim(0, 110)
+    axis.set_yticks(range(0, 101, 25))
+    axis.set_ylabel("valid pairs (% of draws)")
+    axis.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncols=2, handlelength=1, columnspacing=1, borderaxespad=0)
+    return fig
 
 
-def similarity(numbers: dict, fmt: str) -> None:
-    """fig12: how close generated ions sit to the training set, against real unseen ions."""
-    fig, ax = plt.subplots(figsize=(3.0, 2.2))
-    apply_theme()
-    groups = [("generated cations", "cations", "generated", "B"), ("held-out cations", "cations", "held_out", None),
-              ("generated anions", "anions", "generated", "B"), ("held-out anions", "anions", "held_out", None)]
-    positions = [0, 1, 2.6, 3.6]
-    for x, (label, sign, which, variant) in zip(positions, groups):
-        stats = numbers["similarity"]["B" if variant is None else variant][which][sign]
-        real = variant is None
-        left, right = stats["q25"], stats["q75"]
-        ax.plot([x, x], [left, right], color=GRAY_DARK if real else TEAL, linewidth=1.0, zorder=2)
-        ax.scatter([x], [stats["median"]], s=22, color=GRAY_DARK if real else TEAL, zorder=3)
-        ax.text(x, stats["median"] - 0.085, f"{stats['median']:.2f}", fontsize=5.5, color=INK, ha="center", va="top")
-    ax.set_xticks(positions)
-    ax.set_xticklabels(["gen.\ncations", "real unseen\ncations", "gen.\nanions", "real unseen\nanions"])
-    ax.set_ylabel("Tanimoto to nearest training ion")
-    ax.set_ylim(0, 1.02)
-    save(fig, OUT / f"fig12_similarity.{fmt}")
-    plt.close(fig)
+def figure_12(numbers: dict):
+    fig, axis = plt.subplots(figsize=theme.PANEL, layout="constrained")
+    similarity = numbers["similarity"]
+    places = {("generated", "cations"): 0.0, ("held_out", "cations"): 1.0, ("generated", "anions"): 2.5, ("held_out", "anions"): 3.5}
+    for (which, sign), x in places.items():
+        ions = similarity[which][sign]
+        color = TEAL if which == "generated" else GRAY_DARK
+        # The middle half of the ions as a soft bar, the median as a line across it.
+        axis.bar(x, ions["q75"] - ions["q25"], 0.5, bottom=ions["q25"], color=color, alpha=theme.FILL_ALPHA, linewidth=0)
+        axis.plot([x - 0.25, x + 0.25], [ions["median"]] * 2, color=color, linewidth=1.0, solid_capstyle="butt")
+        axis.text(x + 0.31, ions["median"], f"{ions['median']:.2f}", ha="left", va="center", fontsize=theme.VALUE - 1)
+    axis.set_xticks(list(places.values()), ["generated\ncations", "unseen\ncations", "generated\nanions", "unseen\nanions"])
+    axis.tick_params(axis="x", length=0)
+    axis.set_xlim(-0.5, 4.2)
+    axis.set_ylim(0, 1)
+    axis.set_ylabel("similarity to nearest training ion")
+    return fig
+
+
+FIGURE_FILES = {9: ("fig9_denoising", figure_9), 10: ("fig10_partner", figure_10), 11: ("fig11_validity", figure_11),
+                12: ("fig12_similarity", figure_12)}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--plot-only", action="store_true", help="draw from the cached numbers file")
-    parser.add_argument("--format", default="pdf", choices=("pdf", "png"))
+    parser.add_argument("--figures", type=int, nargs="+", choices=sorted(FIGURE_FILES), default=sorted(FIGURE_FILES), help="which figures to draw (default: all)")
+    parser.add_argument("--plot-only", action="store_true", help="redraw from the saved numbers without reading the runs")
+    parser.add_argument("--format", default="pdf", choices=("pdf", "png"), help="file type of the figures")
     args = parser.parse_args()
+
+    if not args.plot_only:
+        runs = Path(os.environ.get("OPTIMIL2_DATA", HERE.parent / "data")) / "runs"
+        NUMBERS.write_text(json.dumps(collect(runs), indent=1) + "\n")
+        print(f"[figures] numbers saved to {NUMBERS}")
+    numbers = json.loads(NUMBERS.read_text())
+    theme.apply_theme()
     OUT.mkdir(exist_ok=True)
-    (HERE / "data").mkdir(exist_ok=True)
-    if args.plot_only:
-        numbers = json.loads(NUMBERS.read_text())
-    else:
-        root = Path(os.environ.get("OPTIMIL2_DATA", HERE.parent / "data")) / "runs"
-        numbers = collect(root)
-        NUMBERS.write_text(json.dumps(numbers, indent=1) + "\n")
-        print(f"numbers -> {NUMBERS}")
-    for draw in (denoising, partner, validity, similarity):
-        draw(numbers, args.format)
-        print(f"drew {draw.__name__}")
+    for number in args.figures:
+        name, make = FIGURE_FILES[number]
+        fig = make(numbers)
+        print(f"[figures] saved {theme.save(fig, OUT / f'{name}.{args.format}')}")
+        plt.close(fig)
 
 
 if __name__ == "__main__":
