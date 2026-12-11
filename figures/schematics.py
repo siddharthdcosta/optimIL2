@@ -15,6 +15,7 @@ figures/STYLE.md through figures/theme.py.
 """
 import argparse
 import math
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -26,11 +27,17 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 import theme
 from theme import GRAY, GRAY_DARK, GRAY_LIGHT, INK, ORANGE_SOFT, TEAL
 
-OUT = Path(__file__).resolve().parent / "out"
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "data"))
+from make_figures import short  # noqa: E402  counts as the data figures write them: 1.2M, 190k, 6.0k
 
-# Counts of the article runs (docs/experiment_results.md), read from the run folders.
-SINGLE_IONS = 1_215_692  # training ions of the PubChem build the backbone was pretrained on (its stats.json)
-PUBCHEM_SALTS = 200_000  # PubChem salts given to the pair stage ("pairs" in its run.json), of 200,737 that pass the filter
+OUT = HERE / "out"
+
+# What each stage of the article runs trains on, after its hold-out (docs/experiment_results.md).
+SINGLE_IONS = 1_215_692  # training split of the PubChem ion build the backbone was pretrained on (its stats.json)
+# Mean of the three seeds (189,921 to 190,295). A pair run is given 200,000 of the 200,737 filtered
+# salts ("pairs" in its run.json); 416 or 417 cannot be encoded and the salts of 5% of the cations are held out.
+PUBCHEM_SALTS = 190_167
 IL_SALTS = 6_041  # ILGen training salts; 798 more are held out
 MEASURED_SALTS = 860  # salts with a usable melting point, which the scorer is trained and tested on (docs/model_results.md)
 
@@ -199,9 +206,9 @@ def pipeline():
             note(ax, x + wide / 2, y, name, color=look["text"], size=5.5, ha="center", va="center_baseline", zorder=4)
 
     stages = (
-        ("single ions", f"{SINGLE_IONS:,} pubchem ions", ("trained", "absent")),
-        ("ion pairs", f"{PUBCHEM_SALTS:,} pubchem salts", ("trained", "trained")),
-        ("ionic liquids", f"{IL_SALTS:,} ilgen salts", ("frozen", "trained")),
+        ("single ions", f"{short(SINGLE_IONS)} pubchem ions", ("trained", "absent")),
+        ("ion pairs", f"{short(PUBCHEM_SALTS)} pubchem salts", ("trained", "trained")),
+        ("ionic liquids", f"{short(IL_SALTS)} ilgen salts", ("frozen", "trained")),
     )
     for index, (title, data, (backbone, heads)) in enumerate(stages):
         x = left + index * (box + gap)

@@ -55,8 +55,9 @@ where only the heads train.
 | PubChem salts | `--no-freeze-backbone --pairs 200000 --batch-size 128 --steps 20000 --eval-every 1000` |
 | Real ILs | `--freeze-backbone --lr 1e-4` (the heads train at ten times that) |
 
-The pair stage uses every filtered PubChem salt. Its batch is halved and its
-steps doubled against the defaults so that it fits a 24 GB GPU.
+The pair stage is given 200,000 of the 200,737 filtered PubChem salts. Its
+batch is halved and its steps doubled against the defaults so that it fits a
+24 GB GPU.
 
 On Sherlock everything is submitted by one script:
 

@@ -20,9 +20,12 @@ seeds (0, 1, 2). The seed changes from the pair stage on.
 
 All 26 jobs completed: 2 single-ion pretraining runs (`ions` for A–C,
 `ions_notree` for D; 60,000 steps, 12.5 h and 11.2 h on a 32 GB V100), 12 pair
-runs on the 200,737 filtered PubChem salts (20,000 steps; 0.4 to 4.1 h
-depending on the GPU), and 12 runs on the ILGen ILs with the backbone frozen
-(6,000 steps), each followed by both evaluations.
+runs on PubChem salts (20,000 steps; 0.4 to 4.1 h depending on the GPU), and
+12 runs on the ILGen ILs with the backbone frozen (6,000 steps), each followed
+by both evaluations. A pair run is given 200,000 of the 200,737 filtered
+PubChem salts and holds out the salts of 5% of their cations, which leaves
+about 190,000 to train on (189,921 to 190,295, by seed). The single-ion runs
+train on 1,215,692 PubChem ions.
 
 Data: 6,041 ILGen training salts and 798 held-out salts. The held-out salts
 contain 278 cations and 51 anions that no training salt has.
@@ -111,8 +114,9 @@ whether the effect is zero.
   prediction by 2% to 3%. A wrong partner costs 2 to 5 times as much as no
   partner, so much of the measured effect is the model being misled by a
   mismatched partner.
-- The effect is in atom types only. Bond cross-entropy changes by 0.002 or
-  less in every cell.
+- Per label, the effect is in atom types: bond cross-entropy changes by
+  about 0.002 or less in every cell. Per ion the many bond labels add up
+  (see "The model's benefit in the same unit").
 - C uses the partner about half as much as B.
 
 Not yet measured: how predictable one ion of an IL is from the other in the
@@ -237,10 +241,43 @@ one ion of an IL can tell a model about the other, in the data itself.
   pairs; scoring the anions of the 10 most similar training cations cuts
   that to 3.65 — 0.46 nats recovered. For the 594 of 741 scored pairs
   whose cation has no fingerprint-identical training cation, the recovery
-  is 0.30 nats (1.10 with a twin). A model's exchange can at most extract
-  what such a simple predictor already finds, and B's measured partner
-  benefit — a few hundredths of a nat per hidden atom label — is of the
-  order the data allows.
+  is 0.30 nats (1.10 with a twin). This is what a simple predictor finds,
+  not all there is: it is no ceiling on what a model could use.
+
+### The model's benefit in the same unit
+
+The partner benefit of experiment 2 is in nats per hidden atom label; the
+numbers of this section are in nats per ion. To set them side by side, each
+per-label difference is multiplied by the hidden labels per ion: the hidden
+atoms counted in the same reports, and for bonds the share hidden times the
+mean number of atom pairs of the held-out ions (cations: 12.9 heavy atoms and
+92.7 pairs; anions: 9.0 and 58.0; 17% of the held-out anions are a single
+atom). Variant B, mean of the three seeds, in nats per ion. The values are
+good to a few percent: the differences rest on the 757 and 779 salts that
+have a substitute, the label counts on all 798.
+
+| Share hidden | True partner against none, cation | anion | Wrong partner against true, cation | anion |
+|---|---|---|---|---|
+| 25% | 0.02 | 0.01 | 0.12 | 0.04 |
+| 50% | 0.07 | 0.08 | 0.30 | 0.17 |
+| 75% | 0.12 | 0.19 | 0.53 | 0.36 |
+
+- The comparable pair is the anion with its true partner against none:
+  0.19 nats for an anion that is three quarters hidden, beside the 0.30 to
+  0.46 nats the neighbour predictor recovers about an anion of which it sees
+  nothing. That is the same order of magnitude, with the model's the smaller,
+  and not the same condition: the model also sees a quarter of the anion.
+  Nothing here shows that the data caps the benefit.
+- A wrong partner costs several times what the true one is worth. That cost
+  is not bounded by what the partner says about the ion: a model can be
+  misled by more than it can learn.
+- Per ion the bonds are not negligible. No bond label moves by much more
+  than 0.002, but an ion has many of them, and at 75% hidden they carry a
+  sixth to a quarter of B's differences (0.03 of the 0.12 and 0.03 of the
+  0.19 for the true partner; 0.12 of the 0.53 and 0.06 of the 0.36 for a
+  wrong one).
+- There is no data-side number for the other direction, naming the cation
+  from the anion.
 
 ## Summary
 
@@ -249,7 +286,7 @@ one ion of an IL can tell a model about the other, in the data itself.
 | Does partner information help (B against A)? | Yes, slightly: IL validation loss 0.5335 against 0.5454, and a measurable cost when the partner is swapped. It costs about 180 valid pairs in 5,000 without the sampler rules; with the rules on, the validity gap closes (97.5 against 97.4). |
 | Does atom-level access help beyond one summary (C against B)? | No. C is worse than B and than A on every IL measure. Its heads are smaller, so the comparison is not matched in size. |
 | Does the spanning-tree feature help (B against D)? | No. D is equal or slightly better everywhere. |
-| Does the model generate new ILs? | It generates valid, distinct, new salts and rediscovers about 10% of the held-out cations, but its new ions are far less similar to known IL ions than real held-out ones are. |
+| Does the model generate new ILs? | It generates valid, distinct, new salts and in 5,000 draws rediscovers 7% to 11% of the held-out cations (A, B and D; C about 5%), but its new ions are far less similar to known IL ions than real held-out ones are. |
 
 ## Not done
 
