@@ -177,8 +177,8 @@ Invalid ions per 5,000 draws, by reason.
 | C | 456 ± 60 | 296 ± 67 | 63 ± 3 | 462 ± 47 | 671 ± 36 | 87 ± 9 |
 | D | 632 ± 49 | 171 ± 13 | 56 ± 8 | 515 ± 4 | 351 ± 25 | 76 ± 10 |
 
-These are the failures the three sampler rules exist to prevent. Generation
-with the rules on has not been run on these checkpoints.
+These are the failures the three sampler rules exist to prevent. The next
+section runs them on these checkpoints.
 
 ### Reading
 
@@ -193,19 +193,68 @@ with the rules on has not been run on these checkpoints.
 - Exchange does not help generation. A has the most valid pairs; C has the
   fewest and finds the fewest held-out cations and salts.
 
+## Validity with the three sampler rules
+
+The same twelve checkpoints, drawn with the charge, connection and valence
+rules on (`--constrain --connect --valence`; 1,000 draws, 64 steps — the
+no-rules column above is 5,000 draws, so compare shares, not counts).
+Under the rules only one failure remains possible, an ion in pieces.
+
+| Variant | Valid cations | Valid anions | Valid pairs | No-rules pairs |
+|---|---|---|---|---|
+| A | 100.0 ± 0.1 | 97.4 ± 0.3 | 97.4 ± 0.4 | 69.6 ± 0.8 |
+| B | 100.0 ± 0.1 | 97.5 ± 0.4 | 97.5 ± 0.4 | 65.9 ± 1.0 |
+| C | 100.0 ± 0.0 | 96.5 ± 1.4 | 96.5 ± 1.4 | 63.2 ± 1.9 |
+| D | 99.9 ± 0.1 | 97.8 ± 0.4 | 97.7 ± 0.4 | 67.2 ± 0.9 |
+
+- Every variant reaches the pilot's 96–98% valid pairs, and every cation is
+  valid without exception.
+- The exchange no longer costs validity once the rules are on: A and B are
+  level (97.4 against 97.5), as the pilot found. Without rules B trails A
+  by 3.7 points.
+- What is left is anions in pieces, 2–4%: the perfluorinated-anion failure
+  the pilot describes. A hidden atom counts as able to carry any valence
+  until it is revealed, so the connection rule's free-valence count stays
+  too generous for exactly these.
+
+## The partner information the data affords
+
+Measured on the ILGen catalogue with `investigate/partner_information.py`
+(summary at `data/investigate/partner_information/summary.json` under the
+article data root). This is the context for the exchange results: how much
+one ion of an IL can tell a model about the other, in the data itself.
+
+- Entropy of the training anions 3.87 nats (384 of them), of the cations
+  7.19 (2,650). The ceiling on partner information is therefore 3.87 nats
+  per salt.
+- The mutual information of the training pairs is 2.36 nats: what
+  memorising the catalogue's recorded pairings earns, most of which does
+  not transfer to a new cation.
+- 20.9% of training pairs have a single-atom anion; the partner has almost
+  nothing structural to say about those.
+- What transfers to unseen cations. Naming the anion of a held-out pair
+  costs 4.11 nats knowing only the anion's popularity among training
+  pairs; scoring the anions of the 10 most similar training cations cuts
+  that to 3.65 — 0.46 nats recovered. For the 594 of 741 scored pairs
+  whose cation has no fingerprint-identical training cation, the recovery
+  is 0.30 nats (1.10 with a twin). A model's exchange can at most extract
+  what such a simple predictor already finds, and B's measured partner
+  benefit — a few hundredths of a nat per hidden atom label — is of the
+  order the data allows.
+
 ## Summary
 
 | Question | Answer |
 |---|---|
-| Does partner information help (B against A)? | Yes, slightly: IL validation loss 0.5335 against 0.5454, and a measurable cost when the partner is swapped. It costs about 180 valid pairs in 5,000. |
+| Does partner information help (B against A)? | Yes, slightly: IL validation loss 0.5335 against 0.5454, and a measurable cost when the partner is swapped. It costs about 180 valid pairs in 5,000 without the sampler rules; with the rules on, the validity gap closes (97.5 against 97.4). |
 | Does atom-level access help beyond one summary (C against B)? | No. C is worse than B and than A on every IL measure. Its heads are smaller, so the comparison is not matched in size. |
 | Does the spanning-tree feature help (B against D)? | No. D is equal or slightly better everywhere. |
 | Does the model generate new ILs? | It generates valid, distinct, new salts and rediscovers about 10% of the held-out cations, but its new ions are far less similar to known IL ions than real held-out ones are. |
 
 ## Not done
 
-- Generation with the sampler rules on.
-- The partner experiment on held-out PubChem salts, and the predictability of
-  one ion from the other in the data.
+- The partner experiment on held-out PubChem salts: whether the exchange's
+  benefit is an IL-specific effect or was already learned in the PubChem
+  pair stage.
 - `torch.compile` was tested for speed and left out: under mixed precision the
   compiled atom-level exchange trained to a worse and non-repeatable loss.
