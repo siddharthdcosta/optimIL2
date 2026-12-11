@@ -544,5 +544,25 @@
     "q75": 0.5294
    }
   }
+ },
+ "pilot": {
+  "sampler_steps": 256,
+  "backbones": [
+   {
+    "run": "lone_base",
+    "valid": 709.0,
+    "draws": 1000
+   },
+   {
+    "run": "lone_walk_tree",
+    "valid": 815.0,
+    "draws": 1000
+   },
+   {
+    "run": "lone_wt_pool_8x8",
+    "valid": 863.0,
+    "draws": 1000
+   }
+  ]
  }
 }

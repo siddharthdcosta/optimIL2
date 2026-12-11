@@ -5,8 +5,10 @@
     10  partner benefit   what a wrong partner and no partner cost over the true one. a: cations. b: anions.
     11  validity          valid pairs per variant, without and with the three sampler rules.
     12  similarity        new generated ions beside real unseen ions: similarity to the nearest training ion.
+    14  pilot backbones   valid salts per 1,000 draws of three single-ion backbones of the pilot, as the
+                          connectivity inputs and then depth and pair pooling were added.
 
-The variants (docs/experiments.md), three seeds each:
+Figures 9 to 12 are the article runs. The variants (docs/experiments.md), three seeds each:
 
     A   nothing crosses between the ions
     B   the partner's super node crosses
@@ -23,9 +25,16 @@ figures are drawn from that file, so they can be redrawn without the runs.
 
 Validity without rules is out of 5,000 draws and with rules out of 1,000, so
 figure 11 shows shares. Figure 12 is variant B, seed 0.
+
+Figure 14 is the pilot (docs/model_results.md: NIST and CEMP ILs, not ILGen), read
+from eval_steps256.json of three runs under --pilot-runs: 1,000 draws at 256
+sampler steps, no sampler rules. Each backbone was trained once and sampled
+once, so its error bars are one standard error of a count out of 1,000 draws
+and say nothing of the spread between training runs.
 """
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 from statistics import mean, stdev
@@ -79,6 +88,20 @@ def collect(runs: Path) -> dict:
             numbers["draws"][name] = counts[0]["draws"]
     numbers["similarity"] = {"variant": "B", "seed": 0, **report("B", 0, "generation")["similarity"]}
     return numbers
+
+
+PILOT_RUNS = ("lone_base", "lone_walk_tree", "lone_wt_pool_8x8")  # each adds to the one before
+
+
+def collect_pilot(runs: Path) -> dict | None:
+    """Valid salts of the three pilot backbones at 256 sampler steps, or None if their reports are not there."""
+    reports = [runs / name / "eval_steps256.json" for name in PILOT_RUNS]
+    if not all(path.is_file() for path in reports):
+        return None
+    read = [json.loads(path.read_text()) for path in reports]
+    return {"sampler_steps": read[0]["sampler"]["steps"],
+            "backbones": [{"run": name, "valid": one["generated"]["valid_salts"], "draws": one["generated"]["draws"]}
+                          for name, one in zip(PILOT_RUNS, read)]}
 
 
 # ---------- shared drawing ----------
@@ -205,8 +228,23 @@ def figure_12(numbers: dict):
     return fig
 
 
+def figure_14(numbers: dict):
+    fig, axis = plt.subplots(figsize=theme.PANEL, layout="constrained")
+    for index, backbone in enumerate(numbers["pilot"]["backbones"]):
+        share = backbone["valid"] / backbone["draws"]
+        error = 1000 * math.sqrt(share * (1 - share) / backbone["draws"])  # one standard error of the count
+        axis.bar(index, 1000 * share, 0.6, color=theme.TEAL_SOFT, alpha=theme.FILL_ALPHA, linewidth=0)
+        axis.errorbar(index, 1000 * share, yerr=error, fmt="none", ecolor=INK, elinewidth=0.5, capsize=1.5)
+        axis.text(index, 1000 * share + error + 14, f"{1000 * share:.0f}", ha="center", va="bottom", fontsize=theme.VALUE - 1)
+    axis.set_xticks(range(len(PILOT_RUNS)), ["base", "+ walk and tree\nfeatures", "+ depth and\npair pooling"])
+    axis.tick_params(axis="x", length=0)
+    axis.set_ylim(0, 1000)
+    axis.set_ylabel("valid salts per 1,000 draws")
+    return fig
+
+
 FIGURE_FILES = {9: ("fig9_denoising", figure_9), 10: ("fig10_partner", figure_10), 11: ("fig11_validity", figure_11),
-                12: ("fig12_similarity", figure_12)}
+                12: ("fig12_similarity", figure_12), 14: ("fig14_pilot_backbones", figure_14)}
 
 
 def main() -> None:
@@ -214,16 +252,23 @@ def main() -> None:
     parser.add_argument("--figures", type=int, nargs="+", choices=sorted(FIGURE_FILES), default=sorted(FIGURE_FILES), help="which figures to draw (default: all)")
     parser.add_argument("--plot-only", action="store_true", help="redraw from the saved numbers without reading the runs")
     parser.add_argument("--format", default="pdf", choices=("pdf", "png"), help="file type of the figures")
+    parser.add_argument("--pilot-runs", type=Path, default=HERE.parent / "data" / "runs", help="run folders of the pilot, for figure 14")
     args = parser.parse_args()
 
     if not args.plot_only:
         runs = Path(os.environ.get("OPTIMIL2_DATA", HERE.parent / "data")) / "runs"
-        NUMBERS.write_text(json.dumps(collect(runs), indent=1) + "\n")
+        saved = json.loads(NUMBERS.read_text()) if NUMBERS.is_file() else {}
+        numbers = collect(runs)
+        numbers["pilot"] = collect_pilot(args.pilot_runs) or saved.get("pilot")  # keep the saved ones where the pilot is absent
+        NUMBERS.write_text(json.dumps(numbers, indent=1) + "\n")
         print(f"[figures] numbers saved to {NUMBERS}")
     numbers = json.loads(NUMBERS.read_text())
     theme.apply_theme()
     OUT.mkdir(exist_ok=True)
     for number in args.figures:
+        if number == 14 and not numbers.get("pilot"):
+            print(f"[figures] figure 14 skipped: no pilot reports under {args.pilot_runs} and none saved")
+            continue
         name, make = FIGURE_FILES[number]
         fig = make(numbers)
         print(f"[figures] saved {theme.save(fig, OUT / f'{name}.{args.format}')}")
