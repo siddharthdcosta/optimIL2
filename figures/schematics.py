@@ -1,8 +1,9 @@
-"""Schematic figures for the blog post: the representation, the exchange, the training stages.
+"""Schematic figures for the blog post: the representation, the exchange, the training stages, generation.
 
-    6  representation   a salt as the model sees it: two blocks of atoms, labels inside each block only
-    7  exchange         what crosses between the two ions in variants A, B and C
-    8  training stages  the three stages, what each trains, and the sampler they lead to
+    6   representation   a salt as the model sees it: two blocks of atoms, labels inside each block only
+    7   exchange         what crosses between the two ions in variants A, B and C
+    8   training stages  the three stages, what each trains, and the sampler they lead to
+    13  generation       a salt at four moments of sampling, from every label hidden to none (an illustration)
 
 These draw structure, not measurements, so no numbers file sits behind them.
 The counts in figure 8 are the constants below, each with its source. Every
@@ -10,7 +11,7 @@ schematic is laid out in inches on a canvas of its own size, so a font size in
 points and a distance on the page can be compared directly. Style follows
 figures/STYLE.md through figures/theme.py.
 
-    python figures/schematics.py                  # all three, as PDF and PNG
+    python figures/schematics.py                  # all four, as PDF and PNG
     python figures/schematics.py --only exchange  # one of them
 """
 import argparse
@@ -76,67 +77,86 @@ def arrow(ax, start, end, color=INK, width=0.6, head=True, gaps=(0.0, 0.0), dash
     ))
 
 
-def atom(ax, x, y, color, label="") -> None:
-    ax.scatter([x], [y], s=area(ATOM), color=color, linewidths=0, zorder=3)
+def atom(ax, x, y, color, label="", across=ATOM, size=NOTE) -> None:
+    ax.scatter([x], [y], s=area(across), color=color, linewidths=0, zorder=3)
     if label:
-        ax.text(x, y, label, color="white", fontsize=NOTE, fontweight="bold", ha="center", va="center_baseline", zorder=4)
+        ax.text(x, y, label, color="white", fontsize=size, fontweight="bold", ha="center", va="center_baseline", zorder=4)
 
 
 def note(ax, x, y, text, color=GRAY_DARK, size=NOTE, **keywords) -> None:
     ax.text(x, y, text, fontsize=size, color=color, **{"va": "center", "linespacing": 1.35, **keywords})
 
 
-# ---------- 6: the representation ----------
+# ---------- the example salt of figures 6 and 13 ----------
 
-def representation():
+# 1-ethyl-3-methylimidazolium dicyanamide, a textbook ionic liquid.
+SALT = (("cation block", "CCn1cc[n+](C)c1", TEAL), ("anion block", "N#C[N-]C#N", ORANGE_SOFT))
+
+
+def span(points, axis: int) -> float:
+    values = [point[axis] for point in points]
+    return max(values) - min(values)
+
+
+def ion_drawing(smiles: str):
+    """(atom labels, bonds as (atom, atom, order), 2D points) of one ion, drawn wider than tall."""
     from rdkit import Chem
     from rdkit.Chem import rdDepictor
 
+    mol = Chem.MolFromSmiles(smiles)
+    Chem.Kekulize(mol, clearAromaticFlags=True)  # the repo's convention: explicit single and double bonds
+    rdDepictor.Compute2DCoords(mol)
+    place = mol.GetConformer()
+    points = [(place.GetAtomPosition(i).x, place.GetAtomPosition(i).y) for i in range(mol.GetNumAtoms())]
+    if span(points, 1) > span(points, 0):
+        points = [(y, -x) for x, y in points]  # lay a tall drawing on its side
+    labels = [member.GetSymbol() + {1: "⁺", -1: "⁻"}.get(member.GetFormalCharge(), "") for member in mol.GetAtoms()]
+    orders = {Chem.BondType.SINGLE: 1, Chem.BondType.DOUBLE: 2, Chem.BondType.TRIPLE: 3}
+    bonds = [(link.GetBeginAtomIdx(), link.GetEndAtomIdx(), orders[link.GetBondType()]) for link in mol.GetBonds()]
+    return labels, bonds, points
+
+
+def centred(points, scale: float, x: float, y: float):
+    """The points at `scale` inches per unit, with their bounding box centred on (x, y)."""
+    shift_x = x - scale * (max(px for px, _ in points) + min(px for px, _ in points)) / 2
+    shift_y = y - scale * (max(py for _, py in points) + min(py for _, py in points)) / 2
+    return [(shift_x + scale * px, shift_y + scale * py) for px, py in points]
+
+
+def bond(ax, start, end, order: int, apart=0.04, width=0.9) -> None:
+    """A bond as one line per bond order, side by side."""
+    (x1, y1), (x2, y2) = start, end
+    length = math.hypot(x2 - x1, y2 - y1)
+    across_x, across_y = -(y2 - y1) / length, (x2 - x1) / length
+    for line in range(order):
+        offset = (line - (order - 1) / 2) * apart
+        ax.plot([x1 + across_x * offset, x2 + across_x * offset], [y1 + across_y * offset, y2 + across_y * offset],
+                color=INK, linewidth=width, solid_capstyle="butt", zorder=2)
+
+
+# ---------- 6: the representation ----------
+
+def representation():
     fig, ax = canvas(5.2, 1.72)
     top, bottom = 1.64, 0.08
-    blocks = (("cation block", "CCn1cc[n+](C)c1", TEAL, 0.08, 2.38), ("anion block", "N#C[N-]C#N", ORANGE_SOFT, 2.82, 5.12))
+    edges = ((0.08, 2.38), (2.82, 5.12))  # left and right of the two blocks
     low, high = bottom + 0.20, top - 0.52  # between these the atom centres sit, under the two header lines
-
-    def span(points, axis):
-        values = [point[axis] for point in points]
-        return max(values) - min(values)
-
-    drawings = []
-    for _, smiles, *_ in blocks:
-        mol = Chem.MolFromSmiles(smiles)
-        Chem.Kekulize(mol, clearAromaticFlags=True)  # the repo's convention: explicit single and double bonds
-        rdDepictor.Compute2DCoords(mol)
-        place = mol.GetConformer()
-        points = [(place.GetAtomPosition(i).x, place.GetAtomPosition(i).y) for i in range(mol.GetNumAtoms())]
-        if span(points, 1) > span(points, 0):
-            points = [(y, -x) for x, y in points]  # lay a tall drawing on its side
-        drawings.append((mol, points))
+    drawings = [ion_drawing(smiles) for _, smiles, _ in SALT]
     # One scale for both ions, so that a bond is the same length in both blocks.
     scale = min(0.21, *(min((right - left - 0.5) / span(points, 0), (high - low) / max(span(points, 1), 1e-6))
-                        for (_, points), (*_, left, right) in zip(drawings, blocks)))
-
-    orders = {Chem.BondType.SINGLE: 1, Chem.BondType.DOUBLE: 2, Chem.BondType.TRIPLE: 3}
-    for (mol, points), (name, _, color, left, right) in zip(drawings, blocks):
+                        for (*_, points), (left, right) in zip(drawings, edges)))
+    for (labels, bonds, points), (name, _, color), (left, right) in zip(drawings, SALT, edges):
         frame(ax, left, bottom, right, top)
         middle = (left + right) / 2
         note(ax, middle, top - 0.15, name, color=INK, size=theme.LABEL, ha="center")
-        note(ax, middle, top - 0.31, f"{mol.GetNumAtoms()} heavy atoms", color=GRAY, ha="center")
-        shift_x = middle - scale * (max(x for x, _ in points) + min(x for x, _ in points)) / 2
-        shift_y = (low + high) / 2 - scale * (max(y for _, y in points) + min(y for _, y in points)) / 2
-        placed = [(shift_x + scale * x, shift_y + scale * y) for x, y in points]
-        for bond in mol.GetBonds():
-            (x1, y1), (x2, y2) = placed[bond.GetBeginAtomIdx()], placed[bond.GetEndAtomIdx()]
-            length = math.hypot(x2 - x1, y2 - y1)
-            across_x, across_y = -(y2 - y1) / length, (x2 - x1) / length
-            lines = orders[bond.GetBondType()]
-            for line in range(lines):  # one line per bond order, side by side
-                offset = (line - (lines - 1) / 2) * 0.04
-                ax.plot([x1 + across_x * offset, x2 + across_x * offset], [y1 + across_y * offset, y2 + across_y * offset],
-                        color=INK, linewidth=0.9, solid_capstyle="butt", zorder=2)
-        for (x, y), member in zip(placed, mol.GetAtoms()):
-            atom(ax, x, y, color, member.GetSymbol() + {1: "⁺", -1: "⁻"}.get(member.GetFormalCharge(), ""))
+        note(ax, middle, top - 0.31, f"{len(labels)} heavy atoms", color=GRAY, ha="center")
+        placed = centred(points, scale, middle, (low + high) / 2)
+        for first, second, order in bonds:
+            bond(ax, placed[first], placed[second], order)
+        for (x, y), label in zip(placed, labels):
+            atom(ax, x, y, color, label)
 
-    gap = (blocks[0][4] + blocks[1][3]) / 2
+    gap = (edges[0][1] + edges[1][0]) / 2
     ax.plot([gap, gap], [bottom + 0.08, top - 0.08], color=GRAY, linewidth=0.7, linestyle=DASH, zorder=2)  # no label crosses
     return fig
 
@@ -244,8 +264,72 @@ def pipeline():
     return fig
 
 
+# ---------- 13: generation ----------
+
+def generation():
+    """The example salt at four moments of sampling, from every label hidden to none.
+
+    An illustration, not a run of the model: the labels that appear are those
+    of the example salt, where the sampler would draw each from the network's
+    prediction. What is as in the sampler: both sizes are known from the
+    start, every atom and every pair of atoms of an ion has one label, each
+    label is revealed at a moment of its own, uniform in time and independent
+    of the others, and once revealed it stays. A pair revealed as "no bond"
+    simply disappears.
+    """
+    import random
+
+    moments = (0.0, 0.35, 0.7, 1.0)
+    wide, high, gap, left, top = 1.12, 1.30, 0.34, 0.06, 1.84
+    fig, ax = canvas(2 * left + len(moments) * wide + (len(moments) - 1) * gap, 1.90)
+    small = dict(across=0.135, size=5.5)
+    dots = (0, (1, 1.8))
+    draw = random.Random(7)
+    ions = []
+    for (_, smiles, color), centre in zip(SALT, (top - 0.42, top - 1.02)):
+        labels, bonds, points = ion_drawing(smiles)
+        pairs = [(first, second) for first in range(len(labels)) for second in range(first + 1, len(labels))]
+        ions.append(dict(
+            labels=labels, points=points, color=color, centre=centre,
+            orders={(min(first, second), max(first, second)): order for first, second, order in bonds},
+            atom_moment=[draw.random() for _ in labels], pair_moment={pair: draw.random() for pair in pairs},
+        ))
+
+    for index, moment in enumerate(moments):
+        x = left + index * (wide + gap)
+        frame(ax, x, top - high, x + wide, top)
+        revealed = labels_in_all = 0
+        for ion in ions:
+            placed = centred(ion["points"], 0.135, x + wide / 2, ion["centre"])
+            for (first, second), when in ion["pair_moment"].items():
+                labels_in_all += 1
+                if when > moment:  # still hidden: any bond, or none
+                    ax.plot(*zip(placed[first], placed[second]), color=GRAY, linewidth=0.45, linestyle=dots, zorder=1.5)
+                    continue
+                revealed += 1
+                if (first, second) in ion["orders"]:
+                    bond(ax, placed[first], placed[second], ion["orders"][first, second], apart=0.032, width=0.8)
+            for (px, py), label, when in zip(placed, ion["labels"], ion["atom_moment"]):
+                labels_in_all += 1
+                if when > moment:
+                    ax.scatter([px], [py], s=area(small["across"]), facecolor="white", edgecolor=GRAY, linewidth=0.6, zorder=3)
+                else:
+                    revealed += 1
+                    atom(ax, px, py, ion["color"], label, **small)
+        note(ax, x + wide / 2, top - high - 0.13, f"{revealed / labels_in_all:.0%} of labels revealed", ha="center")
+        if index < len(moments) - 1:
+            arrow(ax, (x + wide, top - high / 2), (x + wide + gap, top - high / 2), width=0.7, gaps=(0.05, 0.05))
+
+    key = 0.15
+    ax.scatter([left + 0.08], [key], s=area(small["across"]), facecolor="white", edgecolor=GRAY, linewidth=0.6, zorder=3)
+    note(ax, left + 0.20, key, "atom label still hidden")
+    ax.plot([left + 1.62, left + 1.90], [key, key], color=GRAY, linewidth=0.45, linestyle=dots)
+    note(ax, left + 1.98, key, "bond label still hidden")
+    return fig
+
+
 FIGURES = {"representation": ("fig6_representation", representation), "exchange": ("fig7_exchange", exchange),
-           "pipeline": ("fig8_pipeline", pipeline)}
+           "pipeline": ("fig8_pipeline", pipeline), "generation": ("fig13_generation", generation)}
 
 
 def main() -> None:
