@@ -4,6 +4,7 @@
     7   exchange         what crosses between the two ions in variants A, B and C
     8   training stages  the three stages, what each trains, and the sampler they lead to
     13  generation       a salt at four moments of sampling, from every label hidden to none (an illustration)
+    15  architecture     variant B from input to output: layers 1 to 6, then layers 7 and 8 with the exchange
 
 These draw structure, not measurements, so no numbers file sits behind them.
 The counts in figure 8 are the constants below, each with its source. Every
@@ -11,7 +12,7 @@ schematic is laid out in inches on a canvas of its own size, so a font size in
 points and a distance on the page can be compared directly. Style follows
 figures/STYLE.md through figures/theme.py.
 
-    python figures/schematics.py                  # all four, as PDF and PNG
+    python figures/schematics.py                  # all five, as PDF and PNG
     python figures/schematics.py --only exchange  # one of them
 """
 import argparse
@@ -328,8 +329,83 @@ def generation():
     return fig
 
 
+# ---------- 15: the architecture of variant B ----------
+
+def architecture():
+    """Variant B from input to output: six layers in which the ions do not meet, then two in which they exchange.
+
+    Both ions pass through the same network (grey). What differs by sign is
+    drawn in the ion's colour: the adapter of every layer, and the exchange of
+    the last two, where the partner's super node goes through one linear map
+    and a gate and is added to every atom before the layer's pair update.
+    """
+    fig, ax = canvas(5.78, 2.54)
+    half, pad, shared = 0.18, 0.06, "#EFEFEF"
+
+    def step(left, right, y, text, face=shared, ink=INK):
+        frame(ax, left, y - half, right, y + half, face=face, edge=face, radius=0.04)
+        note(ax, (left + right) / 2, y, text, color=ink, size=5.5, ha="center", linespacing=1.2, zorder=4)
+
+    def layers(x, y, color, exchange):
+        """One group of layers from `x` on; returns (its right edge, the middle of its attention step, where the exchange adds)."""
+        start, adds = x, None
+        x += pad
+        attention = x + 0.26
+        step(x, x + 0.52, y, "attention\nin the ion")
+        x += 0.52 + pad
+        step(x, x + 0.44, y, "adapter", face=color, ink="white")
+        x += 0.44 + pad
+        if exchange:
+            adds = x + 0.08
+            ax.scatter([adds], [y], s=area(0.15), facecolor="white", edgecolor=INK, linewidth=0.7, zorder=3)
+            ax.text(adds, y, "+", fontsize=theme.LABEL, ha="center", va="center_baseline", zorder=4)
+            x += 0.16 + pad
+        step(x, x + 0.42, y, "pair\nupdate")
+        x += 0.42 + pad
+        frame(ax, start, y - half - 0.08, x, y + half + 0.08)
+        return x, attention, adds
+
+    lanes = ((2.00, TEAL, "cation", -1), (0.70, ORANGE_SOFT, "anion", 1))  # the last: which way the other ion lies
+    for y, color, name, _ in lanes:
+        note(ax, 0.05, y, f"{name},\npartly hidden", color=INK)
+        arrow(ax, (0.62, y), (0.74, y), gaps=(0.01, 0.01))
+        step(0.74, 1.16, y, "embed")
+        arrow(ax, (1.16, y), (1.30, y), gaps=(0.01, 0.01))
+        first, _, _ = layers(1.30, y, color, exchange=False)
+        arrow(ax, (first, y), (first + 0.16, y), gaps=(0.01, 0.01))
+        last, attention, adds = layers(first + 0.16, y, color, exchange=True)
+        for offset, text in ((0.13, "atom labels"), (-0.13, "bond labels")):
+            arrow(ax, (last, y), (last + 0.14, y + offset), gaps=(0.01, 0.01))
+            frame(ax, last + 0.14, y + offset - 0.09, last + 0.80, y + offset + 0.09, face=shared, edge=shared, radius=0.04)
+            note(ax, last + 0.47, y + offset, text, color=INK, size=5.5, ha="center", zorder=4)
+    note(ax, (1.30 + first) / 2, 2.40, "layers 1 to 6", color=INK, size=theme.LABEL, ha="center")
+    note(ax, (first + 0.16 + last) / 2, 2.40, "layers 7 and 8", color=INK, size=theme.LABEL, ha="center")
+
+    # The exchange: each ion's super node leaves its attention step and is added to the atoms of the other ion.
+    middle = (lanes[0][0] + lanes[1][0]) / 2
+    for (y, color, _, way), (other, *_) in zip(lanes, lanes[::-1]):
+        edge = y + way * (half + 0.08)  # the side of the group that faces the other ion
+        node = edge + way * 0.14
+        ax.plot([attention, attention], [y + way * half, node], color=color, linewidth=0.8, zorder=2)
+        ax.scatter([attention], [node], s=area(0.10), marker="D", facecolor="white", edgecolor=color, linewidth=1.0, zorder=3)
+        note(ax, attention - 0.09, node, "super node", color=GRAY, ha="right")
+        turn = middle + way * 0.13  # past the middle, so that the two messages cross once and then run apart
+        ax.plot([attention, adds], [node, turn], color=color, linewidth=0.8, solid_capstyle="round", zorder=2)
+        arrow(ax, (adds, turn), (adds, other), color=color, width=0.8, gaps=(0.0, 0.085))
+    note(ax, adds + 0.10, middle, "one linear map,\nthen a gate", color=GRAY, size=5.5)
+
+    key = 0.17
+    frame(ax, 0.05, key - 0.06, 0.31, key + 0.06, face=shared, edge=shared, radius=0.04)
+    note(ax, 0.39, key, "the same weights for both ions")
+    for left, color in ((2.10, TEAL), (2.26, ORANGE_SOFT)):
+        frame(ax, left, key - 0.06, left + 0.13, key + 0.06, face=color, edge=color, radius=0.04)
+    note(ax, 2.47, key, "its own weights for each sign")
+    return fig
+
+
 FIGURES = {"representation": ("fig6_representation", representation), "exchange": ("fig7_exchange", exchange),
-           "pipeline": ("fig8_pipeline", pipeline), "generation": ("fig13_generation", generation)}
+           "pipeline": ("fig8_pipeline", pipeline), "generation": ("fig13_generation", generation),
+           "architecture": ("fig15_architecture", architecture)}
 
 
 def main() -> None:
