@@ -85,10 +85,10 @@ def representation():
     from rdkit import Chem
     from rdkit.Chem import rdDepictor
 
-    fig, ax = canvas(5.2, 2.56)
-    top, bottom = 2.48, 0.88
+    fig, ax = canvas(5.2, 1.72)
+    top, bottom = 1.64, 0.08
     blocks = (("cation block", "CCn1cc[n+](C)c1", TEAL, 0.08, 2.38), ("anion block", "N#C[N-]C#N", ORANGE_SOFT, 2.82, 5.12))
-    low, high = bottom + 0.18, top - 0.50  # between these the atom centres sit, under the two header lines
+    low, high = bottom + 0.20, top - 0.52  # between these the atom centres sit, under the two header lines
 
     def span(points, axis):
         values = [point[axis] for point in points]
@@ -113,7 +113,7 @@ def representation():
         frame(ax, left, bottom, right, top)
         middle = (left + right) / 2
         note(ax, middle, top - 0.15, name, color=INK, size=theme.LABEL, ha="center")
-        note(ax, middle, top - 0.31, f"{mol.GetNumAtoms()} heavy atoms: the size is drawn first", color=GRAY, ha="center")
+        note(ax, middle, top - 0.31, f"{mol.GetNumAtoms()} heavy atoms", color=GRAY, ha="center")
         shift_x = middle - scale * (max(x for x, _ in points) + min(x for x, _ in points)) / 2
         shift_y = (low + high) / 2 - scale * (max(y for _, y in points) + min(y for _, y in points)) / 2
         placed = [(shift_x + scale * x, shift_y + scale * y) for x, y in points]
@@ -130,60 +130,44 @@ def representation():
             atom(ax, x, y, color, member.GetSymbol() + {1: "⁺", -1: "⁻"}.get(member.GetFormalCharge(), ""))
 
     gap = (blocks[0][4] + blocks[1][3]) / 2
-    ax.plot([gap, gap], [bottom + 0.08, top - 0.08], color=GRAY, linewidth=0.7, linestyle=DASH, zorder=2)
-
-    rows = (0.64, 0.41, 0.18)  # the key
-    atom(ax, 0.26, rows[0], TEAL, "N⁺")
-    note(ax, 0.46, rows[0], "atom label: one class per atom, its element together with its formal charge", color=INK)
-    for offset in (-0.02, 0.02):
-        ax.plot([0.14, 0.38], [rows[1] + offset] * 2, color=INK, linewidth=0.9, solid_capstyle="butt")
-    note(ax, 0.46, rows[1], "bond label: one class per pair of atoms of the same ion: none, single, double or triple", color=INK)
-    ax.plot([0.14, 0.38], [rows[2]] * 2, color=GRAY, linewidth=0.7, linestyle=DASH)
-    note(ax, 0.46, rows[2], "no label joins an atom of the cation to an atom of the anion", color=INK)
+    ax.plot([gap, gap], [bottom + 0.08, top - 0.08], color=GRAY, linewidth=0.7, linestyle=DASH, zorder=2)  # no label crosses
     return fig
 
 
 # ---------- 7: the exchange ----------
 
 def exchange():
-    panel, foot = 1.34, 0.44
-    fig, ax = canvas(5.2, 3 * panel + foot - 0.12)  # the top panel needs no room above its capsule
-    cation_atoms, cation_node = [2.92 + 0.22 * i for i in range(6)], 4.28
-    anion_node, anion_atoms = 3.72, [3.98 + 0.22 * i for i in range(5)]
+    pitch = 1.30  # from one panel to the next
+    fig, ax = canvas(4.9, 2 * pitch + 1.14)
+    cation_atoms, cation_node = [2.62 + 0.22 * i for i in range(6)], 3.98
+    anion_node, anion_atoms = 3.42, [3.68 + 0.22 * i for i in range(5)]
     reach = ATOM / 2 + 0.012  # where an arrow stops short of an atom
-    panels = (
-        ("a", "A · no exchange",
-         "each atom receives a learned constant\nwhere the partner's message would be.\nthe control: same shapes, no partner."),
-        ("b", "B · super-node exchange (ours)",
-         "the partner's super node goes through\none linear map and a gate, and is added\nto every atom of the other ion."),
-        ("c", "C · atom-level attention", "every atom of one ion attends over\nevery atom of the other."),
-    )
-    for index, (letter, title, text) in enumerate(panels):
-        base = foot + (2 - index) * panel
+    panels = (("a", "A · no exchange"), ("b", "B · super-node exchange (ours)"), ("c", "C · atom-level attention"))
+    for index, (letter, title) in enumerate(panels):
+        base = (2 - index) * pitch - 0.08
         upper, lower, middle = base + 1.00, base + 0.30, base + 0.65
-        ax.text(0.06, upper, letter, fontsize=theme.LETTER, fontweight="bold", va="center")
-        note(ax, 0.28, upper, title, color=INK, size=theme.LABEL)
-        note(ax, 0.28, upper - 0.16, text, va="top")
+        ax.text(0.06, middle, letter, fontsize=theme.LETTER, fontweight="bold", va="center")
+        note(ax, 0.28, middle, title, color=INK, size=theme.LABEL)
 
         # The two ions. A capsule holds what attends to each other: an ion's atoms and its super node.
-        frame(ax, 2.78, upper - 0.14, 4.42, upper + 0.14, radius=0.14)
-        frame(ax, 3.58, lower - 0.14, 5.00, lower + 0.14, radius=0.14)
+        frame(ax, 2.48, upper - 0.14, 4.12, upper + 0.14, radius=0.14)
+        frame(ax, 3.28, lower - 0.14, 4.70, lower + 0.14, radius=0.14)
         for x in cation_atoms:
             atom(ax, x, upper, TEAL)
         for x in anion_atoms:
             atom(ax, x, lower, ORANGE_SOFT)
         for x, y, color in ((cation_node, upper, TEAL), (anion_node, lower, ORANGE_SOFT)):
             ax.scatter([x], [y], s=area(0.10), marker="D", facecolor="white", edgecolor=color, linewidth=1.0, zorder=3)
-        note(ax, 2.70, upper, "cation", ha="right")
-        note(ax, 3.50, lower, "anion", ha="right")
-        note(ax, 4.50, upper, "super node", color=GRAY)
+        note(ax, 2.40, upper, "cation", ha="right")
+        note(ax, 3.20, lower, "anion", ha="right")
+        note(ax, 4.20, upper, "super node", color=GRAY)
 
         if letter == "a":  # a constant for each sign; nothing leaves either ion
             for x, targets, y in ((anion_node, cation_atoms, upper), (cation_node, anion_atoms, lower)):
                 ax.scatter([x], [middle], s=area(0.085), marker="s", color=GRAY, linewidths=0, zorder=3)
                 for target in targets:
                     arrow(ax, (x, middle), (target, y), color=GRAY, width=0.5, gaps=(0.06, reach))
-            note(ax, 4.40, middle + 0.075, "learned constant", color=GRAY)
+            note(ax, 4.10, middle + 0.075, "learned constant", color=GRAY)
         elif letter == "b":  # each super node goes to every atom of the other ion, in the sender's colour
             for target in anion_atoms:
                 arrow(ax, (cation_node, upper), (target, lower), color=TEAL, width=0.8, gaps=(0.085, reach))
@@ -193,9 +177,6 @@ def exchange():
             for start in cation_atoms:
                 for end in anion_atoms:
                     arrow(ax, (start, upper), (end, lower), color=GRAY_DARK, width=0.35, head=False, gaps=(reach, reach), alpha=0.6)
-
-    note(ax, 2.6, 0.21, "inside a capsule the atoms and the ion's super node attend to each other, in every layer.\n"
-                        "what crosses between the two ions does so in the last two layers only.", color=GRAY, ha="center")
     return fig
 
 
@@ -240,14 +221,13 @@ def pipeline():
     note(ax, x + 0.08, top - 0.43, "two sizes in, a salt out")
     note(ax, x + 0.08, bottom + 0.21, "optional rules: charge,\nconnection, valence")
 
-    part(0.05, 0.70, "", "trained", wide=0.26, high=0.11)  # the key
-    note(ax, 0.37, 0.70, "trained in this stage")
-    part(1.52, 0.70, "", "frozen", wide=0.26, high=0.11)
-    note(ax, 1.84, 0.70, "frozen")
-    part(2.36, 0.70, "", "absent", wide=0.26, high=0.11)
-    note(ax, 2.68, 0.70, "not added yet")
-    note(ax, 0.05, 0.42, "backbone: a graph transformer over the atoms and atom pairs of one ion", color=GRAY)
-    note(ax, 0.05, 0.24, "ion heads: adapters for each sign, and the exchange between the two ions", color=GRAY)
+    key = 0.32  # the key to the colours, level with the scorer
+    part(0.05, key, "", "trained", wide=0.26, high=0.11)
+    note(ax, 0.37, key, "trained in this stage")
+    part(1.52, key, "", "frozen", wide=0.26, high=0.11)
+    note(ax, 1.84, key, "frozen")
+    part(2.36, key, "", "absent", wide=0.26, high=0.11)
+    note(ax, 2.68, key, "not added yet")
 
     frame(ax, 3.74, 0.08, x + box, 0.56, edge=GRAY_LIGHT)  # the scorer, a model of its own
     note(ax, 3.84, 0.41, "melting-point scorer", color=INK, size=theme.LABEL)
