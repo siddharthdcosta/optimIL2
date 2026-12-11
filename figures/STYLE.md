@@ -48,4 +48,5 @@ Every figure in `figures/` follows this style. `theme.py` implements it: call
 - `data/make_figures.py`: the one script for the data figures. It computes their numbers from the data volume, saves them to `data/numbers.json`, and draws from that file, so every figure can be redrawn with `--plot-only` without the data volume. `--figures` picks which to draw, `--format png` and `--transparent` change the file type and background.
 - `data/`: that script and the JSON file of numbers behind its figures.
 - `schematics.py`: the method diagrams (fig6 representation, fig7 exchange, fig8 training pipeline). They draw structure, not measured numbers, so nothing feeds them but the code. `--only` picks one. Every schematic is written as PDF and PNG; the PNGs are for the blog.
+- `results.py`: the model-result figures (fig9 denoising curves, fig10 partner benefit, fig11 validity, fig12 similarity). It reads the article runs from `$OPTIMIL2_DATA/runs`, caches what it needs in `data/results_numbers.json`, and draws from that cache, so `--plot-only` redraws without the data volume.
 - `out/`: the drawn figures.
